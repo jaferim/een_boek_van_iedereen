@@ -1,9 +1,8 @@
 import { create } from "zustand";
 import storyData from "../utils/data";
 
-const COUNTDOWN_SECONDS = 10;
-const DEFAULT_TOTAL_VOTERS = 100;
-const INITIAL_COLUMN_SHARE = 1 / 3.1;
+const COUNTDOWN_SECONDS = 30;
+const INITIAL_IDLE_VOTE_PERCENT = 8.5;
 const VOTE_KEYS = ["red", "green", "blue"];
 
 export const VOTE_COLOR_MAP = {
@@ -17,15 +16,11 @@ const createInitialRowStates = () =>
 
 const createInitialSelectedOptions = () => storyData.map(() => 0);
 
-const createInitialVotes = (totalVoters = DEFAULT_TOTAL_VOTERS) => {
-  const perColumn = totalVoters * INITIAL_COLUMN_SHARE;
-  return {
-    red: perColumn,
-    green: perColumn,
-    blue: perColumn,
-    unassigned: totalVoters - perColumn * 3,
-  };
-};
+const createInitialVotes = () => ({
+  red: INITIAL_IDLE_VOTE_PERCENT,
+  green: INITIAL_IDLE_VOTE_PERCENT,
+  blue: INITIAL_IDLE_VOTE_PERCENT,
+});
 
 const getNextRowStates = (rowStates, activeIdx) =>
   rowStates.map((status, index) => {
@@ -59,6 +54,8 @@ const getLeadingColorKeys = (votes) => {
   return VOTE_KEYS.filter((key) => Math.abs(votes[key] - maxVotes) < 1e-6);
 };
 
+const EMPTY_OCCUPANCY = { red: 0, green: 0, blue: 0 };
+
 let countdownTimerId = null;
 
 const stopCountdownTimer = () => {
@@ -68,6 +65,29 @@ const stopCountdownTimer = () => {
   }
 };
 
+const ensureCountdownRunning = (set, get) => {
+  if (get().isCountingDown) return;
+
+  stopCountdownTimer();
+  set({
+    countdown: COUNTDOWN_SECONDS,
+    isCountingDown: true,
+  });
+
+  countdownTimerId = setInterval(() => {
+    const current = get();
+    if (current.countdown > 1) {
+      set({ countdown: current.countdown - 1 });
+    } else {
+      stopCountdownTimer();
+      const finalLeaders = getLeadingColorKeys(current.votes);
+      const winnerKey =
+        finalLeaders[Math.floor(Math.random() * finalLeaders.length)];
+      get().voteColor(VOTE_COLOR_MAP[winnerKey]);
+    }
+  }, 1000);
+};
+
 export const useStoryStore = create((set, get) => ({
   rowStates: createInitialRowStates(),
   selectedOptions: createInitialSelectedOptions(),
@@ -75,71 +95,57 @@ export const useStoryStore = create((set, get) => ({
   countdown: COUNTDOWN_SECONDS,
   hoveredColor: null,
   isCountingDown: false,
-  totalVoters: DEFAULT_TOTAL_VOTERS,
-  votes: createInitialVotes(DEFAULT_TOTAL_VOTERS),
+  votes: createInitialVotes(),
+  crowdOccupancy: { ...EMPTY_OCCUPANCY },
 
-  setTotalVoters: (newTotal) =>
-    set((state) => {
-      const clampedTotal = Math.max(5, Math.round(newTotal));
-      const ratio =
-        state.totalVoters > 0 ? clampedTotal / state.totalVoters : 1;
-      return {
-        totalVoters: clampedTotal,
-        votes: {
-          red: state.votes.red * ratio,
-          green: state.votes.green * ratio,
-          blue: state.votes.blue * ratio,
-          unassigned: state.votes.unassigned * ratio,
-        },
-      };
-    }),
-
-  castVote: (colorKey) => {
+  setCrowdVotes: (occupancy, options = {}) => {
     const state = get();
     const activeIdx = state.rowStates.indexOf("active");
-    if (activeIdx === -1 || !VOTE_COLOR_MAP[colorKey]) return;
+    if (activeIdx === -1) return;
 
-    const currentVal = state.votes[colorKey];
-    const nextVal = Math.min(state.totalVoters, currentVal + 1);
-    const remainingBefore = state.totalVoters - currentVal;
-    const remainingAfter = state.totalVoters - nextVal;
-    const scale = remainingBefore > 0 ? remainingAfter / remainingBefore : 0;
+    const isCountMode = options.weightingMode === "count";
+    const noiseDeadzone = isCountMode ? 0 : (options.noiseDeadzone ?? 0.003);
+    const activationThreshold = isCountMode
+      ? 0.01
+      : (options.activationThreshold ?? 0.008);
+    const active = {
+      red: Math.max(0, (occupancy?.red ?? 0) - noiseDeadzone),
+      green: Math.max(0, (occupancy?.green ?? 0) - noiseDeadzone),
+      blue: Math.max(0, (occupancy?.blue ?? 0) - noiseDeadzone),
+    };
+    const totalActive = active.red + active.green + active.blue;
+
+    if (totalActive <= activationThreshold) {
+      if (
+        state.crowdOccupancy.red === 0 &&
+        state.crowdOccupancy.green === 0 &&
+        state.crowdOccupancy.blue === 0 &&
+        state.hoveredColor === null
+      ) {
+        return;
+      }
+      set({
+        votes: createInitialVotes(),
+        crowdOccupancy: { ...EMPTY_OCCUPANCY },
+        hoveredColor: null,
+      });
+      return;
+    }
 
     const nextVotes = {
-      red: colorKey === "red" ? nextVal : state.votes.red * scale,
-      green: colorKey === "green" ? nextVal : state.votes.green * scale,
-      blue: colorKey === "blue" ? nextVal : state.votes.blue * scale,
-      unassigned: state.votes.unassigned * scale,
+      red: (active.red / totalActive) * 100,
+      green: (active.green / totalActive) * 100,
+      blue: (active.blue / totalActive) * 100,
     };
 
     const leaders = getLeadingColorKeys(nextVotes);
-    const leadingKey = leaders.includes(colorKey) ? colorKey : leaders[0];
-
     set({
       votes: nextVotes,
-      hoveredColor: VOTE_COLOR_MAP[leadingKey],
+      crowdOccupancy: active,
+      hoveredColor: VOTE_COLOR_MAP[leaders[0]],
     });
 
-    if (!state.isCountingDown) {
-      stopCountdownTimer();
-      set({
-        countdown: COUNTDOWN_SECONDS,
-        isCountingDown: true,
-      });
-
-      countdownTimerId = setInterval(() => {
-        const current = get();
-        if (current.countdown > 1) {
-          set({ countdown: current.countdown - 1 });
-        } else {
-          stopCountdownTimer();
-          const finalLeaders = getLeadingColorKeys(current.votes);
-          const winnerKey =
-            finalLeaders[Math.floor(Math.random() * finalLeaders.length)];
-          get().voteColor(VOTE_COLOR_MAP[winnerKey]);
-        }
-      }, 1000);
-    }
+    ensureCountdownRunning(set, get);
   },
 
   voteColor: (color) => {
@@ -151,7 +157,8 @@ export const useStoryStore = create((set, get) => ({
           countdown: COUNTDOWN_SECONDS,
           hoveredColor: null,
           isCountingDown: false,
-          votes: createInitialVotes(state.totalVoters),
+          votes: createInitialVotes(),
+          crowdOccupancy: { ...EMPTY_OCCUPANCY },
         };
       }
 
@@ -175,7 +182,8 @@ export const useStoryStore = create((set, get) => ({
         countdown: COUNTDOWN_SECONDS,
         hoveredColor: null,
         isCountingDown: false,
-        votes: createInitialVotes(state.totalVoters),
+        votes: createInitialVotes(),
+        crowdOccupancy: { ...EMPTY_OCCUPANCY },
       };
     });
   },
@@ -192,7 +200,8 @@ export const useStoryStore = create((set, get) => ({
           countdown: COUNTDOWN_SECONDS,
           hoveredColor: null,
           isCountingDown: false,
-          votes: createInitialVotes(state.totalVoters),
+          votes: createInitialVotes(),
+          crowdOccupancy: { ...EMPTY_OCCUPANCY },
         };
       }
 
@@ -208,22 +217,24 @@ export const useStoryStore = create((set, get) => ({
         countdown: COUNTDOWN_SECONDS,
         hoveredColor: null,
         isCountingDown: false,
-        votes: createInitialVotes(state.totalVoters),
+        votes: createInitialVotes(),
+        crowdOccupancy: { ...EMPTY_OCCUPANCY },
       };
     });
   },
 
   resetRows: () => {
     stopCountdownTimer();
-    set((state) => ({
+    set({
       rowStates: createInitialRowStates(),
       selectedOptions: createInitialSelectedOptions(),
       columnOptionIndices: createRowColumnOptionIndices(0),
       countdown: COUNTDOWN_SECONDS,
       hoveredColor: null,
       isCountingDown: false,
-      votes: createInitialVotes(state.totalVoters),
-    }));
+      votes: createInitialVotes(),
+      crowdOccupancy: { ...EMPTY_OCCUPANCY },
+    });
   },
 }));
 

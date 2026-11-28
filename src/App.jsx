@@ -9,6 +9,9 @@ import GUI from "lil-gui";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { BookSpreadHtml } from "./Components/BookSpreadHtml";
+import { CalibrationOverlay } from "./Components/CalibrationOverlay";
+import { CameraPreviewHud } from "./Components/CameraPreviewHud";
+import { useCrowdWebcam } from "./hooks/useCrowdWebcam";
 import useStoryStore from "./store/useStoryStore";
 
 const TOTAL_PAGES = 48;
@@ -37,15 +40,18 @@ const COVER_TEXTURE_PATHS = {
 
 const COVER_COLOR = "#f6f6f6";
 
+const MAX_TEXTURE_ANISOTROPY = 8;
+
 const configureTexture = (texture, isColorMap, repeatX = PAGE_WIDTH) => {
   if (isColorMap) {
     texture.colorSpace = THREE.SRGBColorSpace;
   }
 
-  // LinearFilter keeps mipmaps disabled (~33% VRAM savings) while smoothing normal/roughness transitions
-  texture.generateMipmaps = false;
-  texture.minFilter = THREE.LinearFilter;
+  // Enable trilinear mipmapping and anisotropic filtering so 4K paper/leather maps stay smooth across angles and screen sizes
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = MAX_TEXTURE_ANISOTROPY;
 
   // Match the mesh aspect ratio so the square 1:1 texture doesn't stretch
   texture.wrapS = THREE.RepeatWrapping;
@@ -465,6 +471,39 @@ const Book = ({
 };
 
 const App = () => {
+  const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
+  const [isHudOpen, setIsHudOpen] = useState(true);
+  const crowdWebcam = useCrowdWebcam({ isCalibrationOpen, isHudOpen });
+  const crowdActionsRef = useRef({});
+  const crowdTrackingCtrlRef = useRef(null);
+  const hudToggleCtrlRef = useRef(null);
+  const votingGuiStateRef = useRef(null);
+
+  useEffect(() => {
+    crowdActionsRef.current = {
+      openCalibration: () => setIsCalibrationOpen((prev) => !prev),
+      captureEmpty: () => crowdWebcam.captureEmptyReference(0),
+      setTracking: (enabled) => {
+        if (enabled && !crowdWebcam.hasReference) {
+          crowdWebcam.captureEmptyReference(0);
+        } else {
+          crowdWebcam.setIsTracking(enabled);
+        }
+      },
+      setHudOpen: (open) => setIsHudOpen(open),
+    };
+    if (votingGuiStateRef.current) {
+      if (crowdTrackingCtrlRef.current) {
+        votingGuiStateRef.current.crowdTracking = crowdWebcam.isTracking;
+        crowdTrackingCtrlRef.current.updateDisplay();
+      }
+      if (hudToggleCtrlRef.current) {
+        votingGuiStateRef.current.cameraPreview = isHudOpen;
+        hudToggleCtrlRef.current.updateDisplay();
+      }
+    }
+  }, [crowdWebcam, isHudOpen]);
+
   const [params, setParams] = useState({
     openness: 1,
     pageBend: 0.25,
@@ -532,21 +571,68 @@ const App = () => {
       .onChange(update);
 
     const votingState = {
-      totalVoters: useStoryStore.getState().totalVoters,
       resetStory: () => useStoryStore.getState().resetRows(),
+      cameraPreview: true,
+      crowdTracking: false,
+      openCalibration: () => crowdActionsRef.current.openCalibration(),
+      captureEmpty: () => crowdActionsRef.current.captureEmpty(),
     };
+    votingGuiStateRef.current = votingState;
     const votingFolder = gui.addFolder("Voting");
-    votingFolder
-      .add(votingState, "totalVoters", 10, 500, 5)
-      .name("Total Voters")
-      .onChange((value) => useStoryStore.getState().setTotalVoters(value));
     votingFolder.add(votingState, "resetStory").name("Reset Story");
+    hudToggleCtrlRef.current = votingFolder
+      .add(votingState, "cameraPreview")
+      .name("Camera Preview")
+      .onChange((value) => crowdActionsRef.current.setHudOpen(value));
+    votingFolder
+      .add(votingState, "openCalibration")
+      .name("Camera Calibration (C)");
+    votingFolder
+      .add(votingState, "captureEmpty")
+      .name("Capture Empty Floor");
+    crowdTrackingCtrlRef.current = votingFolder
+      .add(votingState, "crowdTracking")
+      .name("Crowd Tracking")
+      .onChange((value) => crowdActionsRef.current.setTracking(value));
 
-    return () => gui.destroy();
+    const handleKeyDown = (event) => {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(
+          document.activeElement?.tagName,
+        )
+      ) {
+        return;
+      }
+      if (event.key === "c" || event.key === "C") {
+        crowdActionsRef.current.openCalibration();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      gui.destroy();
+    };
   }, []);
 
   return (
-    <main className="w-screen h-screen">
+    <main className="w-screen h-screen relative">
+      {isCalibrationOpen && (
+        <CalibrationOverlay
+          crowdWebcam={crowdWebcam}
+          onClose={() => setIsCalibrationOpen(false)}
+        />
+      )}
+      {!isCalibrationOpen && isHudOpen && (
+        <CameraPreviewHud
+          crowdWebcam={crowdWebcam}
+          onOpenCalibration={() => setIsCalibrationOpen(true)}
+          onClose={() => setIsHudOpen(false)}
+        />
+      )}
       <Canvas shadows="soft" camera={{ position: [0, 1, 3] }}>
         <ambientLight intensity={params.ambientIntensity} />
 

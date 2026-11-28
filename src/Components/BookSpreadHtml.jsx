@@ -34,6 +34,10 @@ const SHAPE_PROGRESS_TOP_CLASS = {
   hexagon: "vote-progress-top-hexagon",
 };
 
+// The top ~26% of each 1136px column is occupied by the badge icon + ribbon V-notch,
+// so 0..100% vote share maps linearly onto 26..100% total element height.
+const MIN_VISIBLE_BAR_PERCENT = 26;
+
 const VOTE_COLUMNS = [
   {
     key: "red",
@@ -57,7 +61,6 @@ const VOTE_COLUMNS = [
 
 export const BookSpreadHtml = ({ side, opacity = 1 }) => {
   useGSAP(() => {});
-  const castVote = useStoryStore((state) => state.castVote);
   const resetRows = useStoryStore((state) => state.resetRows);
   const activeRowIndex = useStoryStore((state) =>
     state.rowStates.indexOf("active"),
@@ -69,7 +72,6 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
     (state) => state.columnOptionIndices,
   );
   const votes = useStoryStore((state) => state.votes);
-  const totalVoters = useStoryStore((state) => state.totalVoters);
   const isWhoFilled = useStoryStore(
     (state) => state.rowStates[0] === "filled-in",
   );
@@ -131,8 +133,10 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
   return (
     <div className="flex justify-between gap-4 relative" style={sharedStyle}>
       {VOTE_COLUMNS.map(({ key, strokeClass, bgClass, label }) => {
+        const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
         const heightPercent =
-          totalVoters > 0 ? (votes[key] / totalVoters) * 100 : 20;
+          MIN_VISIBLE_BAR_PERCENT +
+          (voteShare / 100) * (100 - MIN_VISIBLE_BAR_PERCENT);
         const activeOption =
           hasActiveRow && storyData[activeRowIndex]?.options
             ? storyData[activeRowIndex].options[columnOptionIndices[key]]
@@ -140,15 +144,10 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
         const ColumnIcon = activeOption?.progressIcon;
 
         return (
-          <button
+          <div
             key={key}
-            type="button"
             aria-label={label}
-            onClick={() => castVote(key)}
-            disabled={!hasActiveRow}
-            className={`vote-column ${strokeClass} p-2 border-0 bg-transparent ${
-              hasActiveRow ? "pointer-events-auto cursor-pointer" : ""
-            }`}
+            className={`vote-column ${strokeClass} p-2`}
           >
             <div className="z-2 relative w-full">
               {ColumnIcon && <ColumnIcon />}
@@ -161,7 +160,7 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
                 <div className={`vote-progress-body ${bgClass}`} />
               </div>
             </div>
-          </button>
+          </div>
         );
       })}
       {!hasActiveRow && (
