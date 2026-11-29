@@ -43,18 +43,25 @@ const VOTE_COLUMNS = [
     key: "red",
     strokeClass: "stroke-red",
     bgClass: "bg-red",
+    textClass: "text-red",
+    borderClass: "border-red",
+
     label: "Vote Red",
   },
   {
     key: "blue",
     strokeClass: "stroke-blue",
     bgClass: "bg-blue",
+    textClass: "text-blue",
+    borderClass: "border-blue",
     label: "Vote Blue",
   },
   {
     key: "green",
     strokeClass: "stroke-green",
     bgClass: "bg-green",
+    textClass: "text-green",
+    borderClass: "border-green",
     label: "Vote Green",
   },
 ];
@@ -132,37 +139,50 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
 
   return (
     <div className="flex justify-between gap-4 relative" style={sharedStyle}>
-      {VOTE_COLUMNS.map(({ key, strokeClass, bgClass, label }) => {
-        const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
-        const heightPercent =
-          MIN_VISIBLE_BAR_PERCENT +
-          (voteShare / 100) * (100 - MIN_VISIBLE_BAR_PERCENT);
-        const activeOption =
-          hasActiveRow && storyData[activeRowIndex]?.options
-            ? storyData[activeRowIndex].options[columnOptionIndices[key]]
-            : null;
-        const ColumnIcon = activeOption?.progressIcon;
+      {VOTE_COLUMNS.map(
+        ({ key, strokeClass, bgClass, textClass, borderClass, label }) => {
+          const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
+          const heightPercent =
+            MIN_VISIBLE_BAR_PERCENT +
+            (voteShare / 100) * (100 - MIN_VISIBLE_BAR_PERCENT);
+          const activeOption =
+            hasActiveRow && storyData[activeRowIndex]?.options
+              ? storyData[activeRowIndex].options[columnOptionIndices[key]]
+              : null;
+          const ColumnIcon = activeOption?.progressIcon;
+          const iconLabel = activeOption?.label;
+          // console.log(activeOption);
 
-        return (
-          <div
-            key={key}
-            aria-label={label}
-            className={`vote-column ${strokeClass} p-2`}
-          >
-            <div className="z-2 relative w-full">
-              {ColumnIcon && <ColumnIcon />}
-            </div>
-            <div className="vote-progress-track">
-              <div
-                className={`vote-progress ${progressShapeClass}`}
-                style={{ height: `${heightPercent}%` }}
-              >
-                <div className={`vote-progress-body ${bgClass}`} />
+          return (
+            <div
+              key={key}
+              aria-label={label}
+              className={`vote-column ${strokeClass} p-2`}
+            >
+              <div className="z-2 relative w-full flex flex-col items-center">
+                {ColumnIcon && <ColumnIcon />}
+                {iconLabel && (
+                  <div className="flex w-4/5 items-center justify-center">
+                    <p
+                      className={`text-xs w-full text-center rounded-xl font-black uppercase px-3 py-2 border-5 -mt-2 ${textClass} bg-bg ${borderClass}`}
+                    >
+                      {iconLabel}
+                    </p>
+                  </div>
+                )}
+              </div>
+              <div className="vote-progress-track">
+                <div
+                  className={`vote-progress ${progressShapeClass}`}
+                  style={{ height: `${heightPercent}%` }}
+                >
+                  <div className={`vote-progress-body ${bgClass}`} />
+                </div>
               </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        },
+      )}
       {!hasActiveRow && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <button

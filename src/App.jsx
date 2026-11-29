@@ -2,6 +2,7 @@ import {
   Environment,
   Html,
   OrbitControls,
+  useGLTF,
   useTexture,
 } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
@@ -39,8 +40,217 @@ const COVER_TEXTURE_PATHS = {
 };
 
 const COVER_COLOR = "#f6f6f6";
+const OUTLINE_COLOR = "#666666";
+const BOOK_TABLE_SCALE = 0.25;
+const TABLE_CENTER_XZ = [-0.1944, -0.2101];
+const TABLE_TOP_Y = 0.3849;
+const COVER_OUTLINE_BASE = new THREE.Vector3(0.015, 0.015, 0.008);
+const PAGE_OUTLINE_BASE = new THREE.Vector3(0.006, 0.006, 0.0004);
+const SCENE_OUTLINE_BASE = new THREE.Vector3(0.006, 0.006, 0.006);
+const BOOK_POSITION = [
+  TABLE_CENTER_XZ[0],
+  TABLE_TOP_Y + (COVER_DEPTH + COVER_OUTLINE_BASE.z) * BOOK_TABLE_SCALE,
+  TABLE_CENTER_XZ[1],
+];
+const DEFAULT_WORLD_SCALE = new THREE.Vector3(1, 1, 1);
+const PAGE_BONE1_POS = 0.25 * PAGE_WIDTH;
+const PAGE_BONE2_POS = 0.65 * PAGE_WIDTH;
 
 const MAX_TEXTURE_ANISOTROPY = 8;
+
+/**
+ * Computes mitered per-vertex normals across split mesh faces so an inverted hull
+ * expands seamlessly at sharp corners/bevels without over-inflating smooth curves.
+ */
+const addMiteredOutlineNormals = (geo) => {
+  if (geo.attributes.outlineNormal) return;
+
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const groups = new Map();
+
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.round(pos.getX(i) * 10000)}_${Math.round(pos.getY(i) * 10000)}_${Math.round(pos.getZ(i) * 10000)}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { indices: [], uniqueNormals: [] };
+      groups.set(key, group);
+    }
+    group.indices.push(i);
+
+    const nx = norm.getX(i);
+    const ny = norm.getY(i);
+    const nz = norm.getZ(i);
+    let isDuplicate = false;
+    for (let u = 0; u < group.uniqueNormals.length; u += 3) {
+      if (
+        group.uniqueNormals[u] * nx +
+          group.uniqueNormals[u + 1] * ny +
+          group.uniqueNormals[u + 2] * nz >
+        0.995
+      ) {
+        isDuplicate = true;
+        break;
+      }
+    }
+    if (!isDuplicate) {
+      group.uniqueNormals.push(nx, ny, nz);
+    }
+  }
+
+  const outlineNormals = new Float32Array(pos.count * 3);
+
+  groups.forEach(({ indices, uniqueNormals }) => {
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    const uniqueCount = uniqueNormals.length / 3;
+    for (let u = 0; u < uniqueNormals.length; u += 3) {
+      sx += uniqueNormals[u];
+      sy += uniqueNormals[u + 1];
+      sz += uniqueNormals[u + 2];
+    }
+
+    const len = Math.hypot(sx, sy, sz);
+    if (len > 1e-5) {
+      const miterScale = Math.min(2.0, uniqueCount / len);
+      const factor = miterScale / len;
+      sx *= factor;
+      sy *= factor;
+      sz *= factor;
+    }
+
+    for (let k = 0; k < indices.length; k++) {
+      const idx = indices[k] * 3;
+      outlineNormals[idx] = sx;
+      outlineNormals[idx + 1] = sy;
+      outlineNormals[idx + 2] = sz;
+    }
+  });
+
+  geo.setAttribute(
+    "outlineNormal",
+    new THREE.BufferAttribute(outlineNormals, 3),
+  );
+};
+
+/**
+ * Builds the shared skinned geometry for all inner pages (pivot at x = 0 spine edge).
+ */
+const createSharedPageGeometry = (depth = PAGE_DEPTH) => {
+  const geo = new THREE.BoxGeometry(PAGE_WIDTH, PAGE_HEIGHT, depth, 16, 4, 1);
+  geo.translate(PAGE_WIDTH / 2, 0, 0);
+  addMiteredOutlineNormals(geo);
+
+  const pos = geo.attributes.position;
+  const skinIndices = [];
+  const skinWeights = [];
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+
+    if (x <= PAGE_BONE1_POS) {
+      const t = Math.max(0, x / PAGE_BONE1_POS);
+      skinIndices.push(0, 1, 0, 0);
+      skinWeights.push(1 - t, t, 0, 0);
+    } else if (x <= PAGE_BONE2_POS) {
+      const t = (x - PAGE_BONE1_POS) / (PAGE_BONE2_POS - PAGE_BONE1_POS);
+      skinIndices.push(1, 2, 0, 0);
+      skinWeights.push(1 - t, t, 0, 0);
+    } else {
+      skinIndices.push(2, 0, 0, 0);
+      skinWeights.push(1, 0, 0, 0);
+    }
+  }
+
+  geo.setAttribute(
+    "skinIndex",
+    new THREE.Uint16BufferAttribute(skinIndices, 4),
+  );
+  geo.setAttribute(
+    "skinWeight",
+    new THREE.Float32BufferAttribute(skinWeights, 4),
+  );
+
+  return geo;
+};
+
+/**
+ * Creates a BackSide MeshBasicMaterial with smooth mitered extrusion and subtle
+ * hand-drawn vertex wobble so the book's outline reads like an ink sketch.
+ */
+const createSketchOutlineMaterial = ({
+  color = OUTLINE_COLOR,
+  thickness = COVER_OUTLINE_BASE,
+  wobble = 0.75,
+  worldScale = DEFAULT_WORLD_SCALE,
+} = {}) => {
+  const uniforms = {
+    uOutlineThickness: { value: thickness.clone() },
+    uSketchWobble: { value: wobble },
+    uWorldScale: { value: worldScale.clone() },
+  };
+
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    side: THREE.BackSide,
+    toneMapped: false,
+  });
+
+  material.userData.outlineUniforms = uniforms;
+  material.customProgramCacheKey = () => "book-sketch-outline-v3";
+
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uOutlineThickness = uniforms.uOutlineThickness;
+    shader.uniforms.uSketchWobble = uniforms.uSketchWobble;
+    shader.uniforms.uWorldScale = uniforms.uWorldScale;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        attribute vec3 outlineNormal;
+        uniform vec3 uOutlineThickness;
+        uniform float uSketchWobble;
+        uniform vec3 uWorldScale;`,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        vec3 sketchPos = position * uWorldScale;
+        float w1 = sin(sketchPos.x * 26.0 + sketchPos.y * 19.0) * cos(sketchPos.y * 31.0 - sketchPos.z * 23.0);
+        float w2 = sin(sketchPos.x * 61.0 - sketchPos.y * 47.0 + sketchPos.z * 37.0);
+        float strokeMod = max(0.45, 1.0 + uSketchWobble * (0.35 * w1 + 0.2 * w2));
+        transformed += outlineNormal * ((uOutlineThickness / uWorldScale) * strokeMod);`,
+      );
+  };
+
+  return material;
+};
+
+const noopRaycast = () => {};
+
+const createAttachedOutlineMesh = (geo, skeleton, bindMatrix, material) => {
+  const outlineMesh = new THREE.SkinnedMesh(geo, material);
+  outlineMesh.castShadow = false;
+  outlineMesh.receiveShadow = false;
+  outlineMesh.frustumCulled = false;
+  outlineMesh.raycast = noopRaycast;
+  outlineMesh.bind(skeleton, bindMatrix);
+  return outlineMesh;
+};
+
+const updateSketchOutlineMaterial = (
+  material,
+  { color, baseThickness, thicknessScale, wobble },
+) => {
+  if (!material) return;
+  material.color.set(color);
+  const { uOutlineThickness, uSketchWobble } =
+    material.userData.outlineUniforms;
+  uOutlineThickness.value.copy(baseThickness).multiplyScalar(thicknessScale);
+  uSketchWobble.value = wobble;
+};
 
 const configureTexture = (texture, isColorMap, repeatX = PAGE_WIDTH) => {
   if (isColorMap) {
@@ -81,103 +291,50 @@ const Page = ({
   bend1 = 0,
   bend2 = 0,
   depth = PAGE_DEPTH,
-  zOffset = 0,
-  textures,
-  color = "#f6f6f6",
+  geometry,
+  material,
   faceSide = null,
+  castShadow = false,
+  outlineMaterial = null,
+  outlineEnabled = true,
   children = null,
 }) => {
   const meshRef = useRef(null);
 
-  const mesh = useMemo(() => {
-    // 1. GEOMETRY: Subdivide along width so the page arches smoothly from spine to edge
-    const widthSegments = 20;
-    const geo = new THREE.BoxGeometry(
-      PAGE_WIDTH,
-      PAGE_HEIGHT,
-      depth,
-      widthSegments,
-      1,
-      1,
-    );
-
-    // Move pivot so x = 0 is the spine edge
-    geo.translate(PAGE_WIDTH / 2, 0, zOffset);
-
-    // 2. BONES: 3-bone chain (spine root -> inner arch -> outer flattening)
-    const bone1Pos = 0.25 * PAGE_WIDTH;
-    const bone2Pos = 0.65 * PAGE_WIDTH;
+  const { mesh, outlineMesh } = useMemo(() => {
     const bone0 = new THREE.Bone();
     const bone1 = new THREE.Bone();
     const bone2 = new THREE.Bone();
     bone0.position.set(0, 0, 0);
-    bone1.position.set(bone1Pos, 0, 0);
-    bone2.position.set(bone2Pos - bone1Pos, 0, 0);
+    bone1.position.set(PAGE_BONE1_POS, 0, 0);
+    bone2.position.set(PAGE_BONE2_POS - PAGE_BONE1_POS, 0, 0);
     bone0.add(bone1);
     bone1.add(bone2);
 
-    // 3. SKELETON: Groups the bones together
     const skeleton = new THREE.Skeleton([bone0, bone1, bone2]);
 
-    // 4. SKIN WEIGHTS: Blend smoothly from bone0 -> bone1 -> bone2 across width
-    const pos = geo.attributes.position;
-    const skinIndices = [];
-    const skinWeights = [];
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-
-      if (x <= bone1Pos) {
-        const t = Math.max(0, x / bone1Pos);
-        skinIndices.push(0, 1, 0, 0);
-        skinWeights.push(1 - t, t, 0, 0);
-      } else if (x <= bone2Pos) {
-        const t = (x - bone1Pos) / (bone2Pos - bone1Pos);
-        skinIndices.push(1, 2, 0, 0);
-        skinWeights.push(1 - t, t, 0, 0);
-      } else {
-        skinIndices.push(2, 0, 0, 0);
-        skinWeights.push(1, 0, 0, 0);
-      }
+    const skinnedMesh = new THREE.SkinnedMesh(geometry, material);
+    skinnedMesh.castShadow = castShadow;
+    skinnedMesh.receiveShadow = true;
+    // Only spread pages need raycasting for <Html occlude>; skip expensive CPU skinning raycasts on interior pages
+    if (!faceSide) {
+      skinnedMesh.raycast = noopRaycast;
     }
 
-    geo.setAttribute(
-      "skinIndex",
-      new THREE.Uint16BufferAttribute(skinIndices, 4),
-    );
-    geo.setAttribute(
-      "skinWeight",
-      new THREE.Float32BufferAttribute(skinWeights, 4),
-    );
-
-    // 5. SKINNED MESH: Create the mesh and bind the skeleton immediately
-    const mat = new THREE.MeshStandardMaterial({
-      ...textures,
-      color,
-      roughness: 0.9,
-      normalScale: new THREE.Vector2(1.4, 1.4),
-      wireframe: false,
-    });
-    const skinnedMesh = new THREE.SkinnedMesh(geo, mat);
-    skinnedMesh.castShadow = true;
-    skinnedMesh.receiveShadow = true;
-
-    // Root bone must be added to the mesh hierarchy
     skinnedMesh.add(bone0);
-
-    // Bind the skeleton so Three.js knows how to transform vertices
     skinnedMesh.bind(skeleton);
 
-    return skinnedMesh;
-  }, [depth, zOffset, textures, color]);
+    const outline = outlineMaterial
+      ? createAttachedOutlineMesh(
+          geometry,
+          skeleton,
+          skinnedMesh.bindMatrix,
+          outlineMaterial,
+        )
+      : null;
 
-  // Clean up GPU geometry and material when recreated or unmounted
-  useEffect(() => {
-    return () => {
-      mesh.geometry.dispose();
-      mesh.material.dispose();
-    };
-  }, [mesh]);
+    return { mesh: skinnedMesh, outlineMesh: outline };
+  }, [geometry, material, castShadow, faceSide, outlineMaterial]);
 
   // 6. BENDING: Update both bend bones inside an effect
   useEffect(() => {
@@ -191,6 +348,9 @@ const Page = ({
   return (
     <group position={position} rotation-y={rotationY}>
       <primitive ref={meshRef} object={mesh} />
+      {outlineMesh && (
+        <primitive object={outlineMesh} visible={outlineEnabled} />
+      )}
 
       {faceSide && children && (
         <Html
@@ -223,19 +383,24 @@ const BookCover = ({
   leftAngle = 0,
   textures,
   color = COVER_COLOR,
+  outlineEnabled = true,
+  outlineThickness = 1,
+  sketchWobble = 0.75,
+  outlineColor = OUTLINE_COLOR,
 }) => {
   const meshRef = useRef(null);
 
-  const mesh = useMemo(() => {
+  const { mesh, outlineMesh, outlineMaterial } = useMemo(() => {
     const halfSpine = SPINE_WIDTH / 2;
-    const widthSegments = 160;
+    const widthSegments = 96;
+    const heightSegments = 13;
     const coverHeight = PAGE_HEIGHT + 0.05;
     const geo = new THREE.BoxGeometry(
       COVER_TOTAL_WIDTH,
       coverHeight,
       COVER_DEPTH,
       widthSegments,
-      3,
+      heightSegments,
       1,
     );
 
@@ -244,6 +409,7 @@ const BookCover = ({
     const halfW = COVER_TOTAL_WIDTH / 2;
     const halfH = coverHeight / 2;
     const halfD = COVER_DEPTH / 2;
+    const stepY = coverHeight / heightSegments;
     const geoPos = geo.attributes.position;
     const geoNorm = geo.attributes.normal;
 
@@ -253,8 +419,8 @@ const BookCover = ({
       let z = geoPos.getZ(i);
       const nz = geoNorm.getZ(i);
 
-      // Pull the two inner Y rings near top/bottom so only a thin rim bevels
-      if (Math.abs(Math.abs(y) - halfH / 3) < 0.001) {
+      // Pull the two outermost inner Y rings near top/bottom so only a thin rim bevels
+      if (Math.abs(Math.abs(y) - (halfH - stepY)) < 0.001) {
         y = Math.sign(y) * (halfH - bevel);
       }
 
@@ -274,6 +440,7 @@ const BookCover = ({
 
     // Shift backward by half thickness so the inner cover face stays flush at z = 0 behind pages
     geo.translate(0, 0, -COVER_DEPTH / 2);
+    addMiteredOutlineNormals(geo);
 
     // 3-bone symmetric rig: stationary spine center, plus one hinge bone per cover edge
     const boneCenter = new THREE.Bone();
@@ -336,15 +503,28 @@ const BookCover = ({
     skinnedMesh.add(boneCenter);
     skinnedMesh.bind(skeleton);
 
-    return skinnedMesh;
+    const outlineMat = createSketchOutlineMaterial();
+    const outline = createAttachedOutlineMesh(
+      geo,
+      skeleton,
+      skinnedMesh.bindMatrix,
+      outlineMat,
+    );
+
+    return {
+      mesh: skinnedMesh,
+      outlineMesh: outline,
+      outlineMaterial: outlineMat,
+    };
   }, [textures]);
 
   useEffect(() => {
     return () => {
       mesh.geometry.dispose();
       mesh.material.dispose();
+      outlineMaterial.dispose();
     };
-  }, [mesh]);
+  }, [mesh, outlineMaterial]);
 
   useEffect(() => {
     const currentMesh = meshRef.current;
@@ -359,7 +539,21 @@ const BookCover = ({
     }
   }, [color, rightAngle, leftAngle]);
 
-  return <primitive ref={meshRef} object={mesh} />;
+  useEffect(() => {
+    updateSketchOutlineMaterial(outlineMaterial, {
+      color: outlineColor,
+      baseThickness: COVER_OUTLINE_BASE,
+      thicknessScale: outlineThickness,
+      wobble: sketchWobble,
+    });
+  }, [outlineMaterial, outlineThickness, sketchWobble, outlineColor]);
+
+  return (
+    <>
+      <primitive ref={meshRef} object={mesh} />
+      <primitive object={outlineMesh} visible={outlineEnabled} />
+    </>
+  );
 };
 
 const INNER_PAGE_COUNT = TOTAL_PAGES - 2;
@@ -369,10 +563,62 @@ const Book = ({
   pageBend = 0.25,
   coverColor = COVER_COLOR,
   replayKey = 0,
+  outlineEnabled = true,
+  outlineThickness = 1,
+  sketchWobble = 0.75,
+  outlineColor = OUTLINE_COLOR,
 }) => {
   // Load and configure paper & leather textures once for the whole book instead of per page
   const paperTextures = useTexture(PAPER_TEXTURE_PATHS, configurePaperTextures);
   const coverTextures = useTexture(COVER_TEXTURE_PATHS, configureCoverTextures);
+
+  const pageGeometry = useMemo(() => createSharedPageGeometry(PAGE_DEPTH), []);
+
+  const pageMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        ...paperTextures,
+        color: "#FAF6F0",
+        roughness: 0.9,
+        normalScale: new THREE.Vector2(1.4, 1.4),
+      }),
+    [paperTextures],
+  );
+
+  const pageOutlineMaterial = useMemo(
+    () =>
+      createSketchOutlineMaterial({
+        thickness: PAGE_OUTLINE_BASE,
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      pageGeometry.dispose();
+    };
+  }, [pageGeometry]);
+
+  useEffect(() => {
+    return () => {
+      pageMaterial.dispose();
+    };
+  }, [pageMaterial]);
+
+  useEffect(() => {
+    return () => {
+      pageOutlineMaterial.dispose();
+    };
+  }, [pageOutlineMaterial]);
+
+  useEffect(() => {
+    updateSketchOutlineMaterial(pageOutlineMaterial, {
+      color: outlineColor,
+      baseThickness: PAGE_OUTLINE_BASE,
+      thicknessScale: outlineThickness,
+      wobble: sketchWobble,
+    });
+  }, [pageOutlineMaterial, outlineColor, outlineThickness, sketchWobble]);
 
   // Cover folds from 0 (flat open) to Math.PI / 2 (closed)
   const coverFold = (1 - openness) * (Math.PI / 2);
@@ -391,6 +637,10 @@ const Book = ({
         leftAngle={coverFold}
         textures={coverTextures}
         color={coverColor}
+        outlineEnabled={outlineEnabled}
+        outlineThickness={outlineThickness}
+        sketchWobble={sketchWobble}
+        outlineColor={outlineColor}
       />
 
       {/* Inner pages (p = 0 .. INNER_PAGE_COUNT - 1, right-to-left across the spine) */}
@@ -443,6 +693,9 @@ const Book = ({
         const bend1 = (inwardBend * 0.65 + readBend1) * openness;
         const bend2 = (inwardBend * 0.35 + readBend2) * openness;
 
+        const isOuterPage = p === 0 || p === INNER_PAGE_COUNT - 1;
+        const hasOutline = !isSpreadPage && (isOuterPage || p % 3 === 0);
+
         return (
           <Page
             key={p}
@@ -451,10 +704,12 @@ const Book = ({
             depth={PAGE_DEPTH}
             bend1={bend1}
             bend2={bend2}
-            zOffset={0}
-            textures={paperTextures}
-            color="#FAF6F0"
+            geometry={pageGeometry}
+            material={pageMaterial}
             faceSide={faceSide}
+            castShadow={isOuterPage || isSpreadPage}
+            outlineMaterial={hasOutline ? pageOutlineMaterial : null}
+            outlineEnabled={outlineEnabled}
           >
             {isSpreadPage && (
               <BookSpreadHtml
@@ -469,6 +724,132 @@ const Book = ({
     </>
   );
 };
+
+const updateSceneOutlines = (
+  entries,
+  { enabled, color, thicknessScale, wobble },
+) => {
+  for (const entry of entries) {
+    entry.outlineMesh.visible = enabled;
+    updateSketchOutlineMaterial(entry.material, {
+      color,
+      baseThickness: SCENE_OUTLINE_BASE,
+      thicknessScale,
+      wobble,
+    });
+  }
+};
+
+const BookSceneEnvironment = ({
+  outlineEnabled = true,
+  outlineThickness = 1,
+  sketchWobble = 0.75,
+  outlineColor = OUTLINE_COLOR,
+}) => {
+  const { scene } = useGLTF("/book_scene.glb");
+
+  const { sceneObject, outlineEntries, plainMaterial } = useMemo(() => {
+    const cloned = scene.clone(true);
+    cloned.updateMatrixWorld(true);
+
+    const plainMat = new THREE.MeshStandardMaterial({
+      color: "#ffffff",
+      roughness: 1,
+      metalness: 0,
+      side: THREE.DoubleSide,
+    });
+
+    const meshes = [];
+    cloned.traverse((obj) => {
+      if (obj.isMesh) meshes.push(obj);
+    });
+
+    const entries = [];
+    const worldScale = new THREE.Vector3();
+    const boxSize = new THREE.Vector3();
+
+    for (const mesh of meshes) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.raycast = noopRaycast;
+
+      // Strip textured/colored plant materials so the whole GLB scene stays clean white matte
+      if (
+        mesh.material &&
+        (mesh.material.map ||
+          mesh.material.roughnessMap ||
+          mesh.material.metalnessMap ||
+          mesh.material.name === "Material_0")
+      ) {
+        mesh.material = plainMat;
+      }
+
+      const geo = mesh.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      geo.boundingBox.getSize(boxSize);
+
+      // Skip inverted hull on zero-thickness flat planes (e.g. floor disk)
+      if (boxSize.x < 1e-4 || boxSize.y < 1e-4 || boxSize.z < 1e-4) {
+        continue;
+      }
+
+      addMiteredOutlineNormals(geo);
+
+      mesh.getWorldScale(worldScale);
+      const absScale = new THREE.Vector3(
+        Math.abs(worldScale.x) || 1,
+        Math.abs(worldScale.y) || 1,
+        Math.abs(worldScale.z) || 1,
+      );
+
+      const outlineMat = createSketchOutlineMaterial({
+        thickness: SCENE_OUTLINE_BASE,
+        worldScale: absScale,
+      });
+      const outlineMesh = new THREE.Mesh(geo, outlineMat);
+      outlineMesh.castShadow = false;
+      outlineMesh.receiveShadow = false;
+      outlineMesh.raycast = noopRaycast;
+      mesh.add(outlineMesh);
+
+      entries.push({ outlineMesh, material: outlineMat });
+    }
+
+    return {
+      sceneObject: cloned,
+      outlineEntries: entries,
+      plainMaterial: plainMat,
+    };
+  }, [scene]);
+
+  useEffect(() => {
+    return () => {
+      plainMaterial.dispose();
+      for (const entry of outlineEntries) {
+        entry.material.dispose();
+      }
+    };
+  }, [outlineEntries, plainMaterial]);
+
+  useEffect(() => {
+    updateSceneOutlines(outlineEntries, {
+      enabled: outlineEnabled,
+      color: outlineColor,
+      thicknessScale: outlineThickness,
+      wobble: sketchWobble,
+    });
+  }, [
+    outlineEntries,
+    outlineEnabled,
+    outlineThickness,
+    sketchWobble,
+    outlineColor,
+  ]);
+
+  return <primitive object={sceneObject} />;
+};
+
+useGLTF.preload("/book_scene.glb");
 
 const App = () => {
   const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
@@ -508,6 +889,10 @@ const App = () => {
     openness: 1,
     pageBend: 0.25,
     coverColor: COVER_COLOR,
+    outlineEnabled: true,
+    outlineThickness: 1,
+    sketchWobble: 0.75,
+    outlineColor: OUTLINE_COLOR,
     replayKey: 0,
     envIntensity: 0.6,
     showHdriBg: false,
@@ -523,6 +908,10 @@ const App = () => {
       openness: 1,
       pageBend: 0.25,
       coverColor: COVER_COLOR,
+      outlineEnabled: true,
+      outlineThickness: 1,
+      sketchWobble: 0.75,
+      outlineColor: OUTLINE_COLOR,
       replayAnim: () =>
         setParams((prev) => ({ ...prev, replayKey: prev.replayKey + 1 })),
       envIntensity: 0.35,
@@ -546,6 +935,21 @@ const App = () => {
       .name("Cover Color")
       .onChange(update);
     bookFolder.add(state, "replayAnim").name("Replay Anim");
+
+    const outlineFolder = gui.addFolder("Sketch Outline");
+    outlineFolder.add(state, "outlineEnabled").name("Enabled").onChange(update);
+    outlineFolder
+      .add(state, "outlineThickness", 0, 2.5, 0.05)
+      .name("Thickness")
+      .onChange(update);
+    outlineFolder
+      .add(state, "sketchWobble", 0, 1.5, 0.05)
+      .name("Sketchiness")
+      .onChange(update);
+    outlineFolder
+      .addColor(state, "outlineColor")
+      .name("Ink Color")
+      .onChange(update);
 
     const lightFolder = gui.addFolder("Lighting");
     lightFolder
@@ -587,9 +991,7 @@ const App = () => {
     votingFolder
       .add(votingState, "openCalibration")
       .name("Camera Calibration (C)");
-    votingFolder
-      .add(votingState, "captureEmpty")
-      .name("Capture Empty Floor");
+    votingFolder.add(votingState, "captureEmpty").name("Capture Empty Floor");
     crowdTrackingCtrlRef.current = votingFolder
       .add(votingState, "crowdTracking")
       .name("Crowd Tracking")
@@ -633,7 +1035,7 @@ const App = () => {
           onClose={() => setIsHudOpen(false)}
         />
       )}
-      <Canvas shadows="soft" camera={{ position: [0, 1, 3] }}>
+      <Canvas shadows="soft" camera={{ position: [-0.1944, 1.7, 1.9] }}>
         <ambientLight intensity={params.ambientIntensity} />
 
         <directionalLight
@@ -643,10 +1045,10 @@ const App = () => {
           castShadow
           shadow-mapSize-width={2048}
           shadow-mapSize-height={2048}
-          shadow-camera-left={-1.5}
-          shadow-camera-right={1.5}
-          shadow-camera-top={1.2}
-          shadow-camera-bottom={-1.2}
+          shadow-camera-left={-2.5}
+          shadow-camera-right={2.5}
+          shadow-camera-top={2.5}
+          shadow-camera-bottom={-2.5}
           shadow-camera-near={0.5}
           shadow-camera-far={10}
           shadow-bias={-0.0003}
@@ -667,7 +1069,9 @@ const App = () => {
           color="#fff7ec"
         />
 
-        <OrbitControls />
+        <OrbitControls
+          target={[TABLE_CENTER_XZ[0], TABLE_TOP_Y, TABLE_CENTER_XZ[1]]}
+        />
 
         <Suspense fallback={null}>
           <Environment
@@ -676,11 +1080,27 @@ const App = () => {
             backgroundBlurriness={0.35}
             environmentIntensity={params.envIntensity}
           />
-          <Book
-            openness={params.openness}
-            pageBend={params.pageBend}
-            coverColor={params.coverColor}
+          <BookSceneEnvironment
+            outlineEnabled={params.outlineEnabled}
+            outlineThickness={params.outlineThickness}
+            sketchWobble={params.sketchWobble}
+            outlineColor={params.outlineColor}
           />
+          <group
+            position={BOOK_POSITION}
+            rotation={[-Math.PI / 2, 0, 30]}
+            scale={BOOK_TABLE_SCALE}
+          >
+            <Book
+              openness={params.openness}
+              pageBend={params.pageBend}
+              coverColor={params.coverColor}
+              outlineEnabled={params.outlineEnabled}
+              outlineThickness={params.outlineThickness}
+              sketchWobble={params.sketchWobble}
+              outlineColor={params.outlineColor}
+            />
+          </group>
         </Suspense>
       </Canvas>
     </main>

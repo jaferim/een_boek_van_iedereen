@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import storyData from "../utils/data";
 
-const COUNTDOWN_SECONDS = 30;
+const COUNTDOWN_SECONDS = 10;
 const INITIAL_IDLE_VOTE_PERCENT = 8.5;
 const VOTE_KEYS = ["red", "green", "blue"];
 
