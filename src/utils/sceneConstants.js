@@ -34,8 +34,8 @@ export const SHOW_CARPET = true;
 export const CARPET_SCALE = 1.5;
 
 // Per-object colors for meshes in public/book_scene.glb (excluding the book)
-export const TABLE_COLOR = "#F5E8D8"; // Circle
-export const FLOOR_COLOR = "#E6E5E2"; // Circle.001
+export const TABLE_COLOR = "#C8BAA4"; // Circle
+export const FLOOR_COLOR = "#BF7EA8"; // Circle.001
 export const CUBE_RIGHT_COLOR = "#E64C4C"; // Cube
 export const CUBE_LEFT_COLOR = "#379E62"; // Cube.001
 export const CUBE_FRONT_COLOR = "#4772E4"; // Cube.003
@@ -84,7 +84,7 @@ export const DEFAULT_CAMERA_POSITION = [
   TABLE_TOP_Y + CAMERA_OVERHEAD_HEIGHT,
   TABLE_CENTER_XZ[1] + Math.cos(BOOK_ROTATION_Z) * CAMERA_OVERHEAD_TILT,
 ];
-export const CAMERA_CLOSE_HEIGHT = 0.42;
+export const CAMERA_CLOSE_HEIGHT = 0.36;
 export const CAMERA_CLOSE_TILT = 0.025;
 export const CAMERA_CLOSE_VECTOR = new THREE.Vector3(
   TABLE_CENTER_XZ[0] + Math.sin(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,

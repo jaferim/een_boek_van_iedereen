@@ -27,6 +27,7 @@ export const createFloorPencilUniforms = () => ({
   uRibbonScale: { value: 1.0 },
   uRibbonWidth: { value: 0.0011 },
   uRibbonOpacity: { value: 1 },
+  uDrawProgress: { value: 0 },
 });
 
 export const updateFloorPencilUniforms = (
@@ -49,6 +50,7 @@ uniform float uClearRadius;
 uniform float uRibbonScale;
 uniform float uRibbonWidth;
 uniform float uRibbonOpacity;
+uniform float uDrawProgress;
 varying vec3 vPencilWorldPos;
 
 vec3 permutePencil(vec3 x) {
@@ -164,6 +166,32 @@ float sdBezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
   return sqrt(res);
 }
 
+float sdBezierTrim(
+  vec2 pos,
+  vec2 A,
+  vec2 B,
+  vec2 C,
+  float segIdx,
+  float segCount,
+  float progress,
+  bool reverseDir
+) {
+  float segStart = segIdx / segCount;
+  if (progress <= segStart) return 1e5;
+  vec2 pA = reverseDir ? C : A;
+  vec2 pB = B;
+  vec2 pC = reverseDir ? A : C;
+  float segEnd = (segIdx + 1.0) / segCount;
+  if (progress < segEnd) {
+    float u = clamp((progress - segStart) / (segEnd - segStart), 0.0, 1.0);
+    vec2 ab = mix(pA, pB, u);
+    vec2 bc = mix(pB, pC, u);
+    pB = ab;
+    pC = mix(ab, bc, u);
+  }
+  return sdBezier(pos, pA, pB, pC);
+}
+
 float sdCurve1(vec2 p) {
   if (p.x < -0.750 || p.x > 0.175 || p.y < -0.400 || p.y > 0.545) return 1e5;
   float d = 1e5;
@@ -253,229 +281,229 @@ float sdCurve7(vec2 p) {
   return d;
 }
 
-float sdCurve1ExtA(vec2 p) {
+float sdCurve1ExtA(vec2 p, float prog) {
   if (p.x < -3.995 || p.x > -0.326 || p.y < 0.470 || p.y > 2.595) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-0.371, 0.515), vec2(-0.580, 0.722), vec2(-0.715, 0.936)));
-  d = min(d, sdBezier(p, vec2(-0.715, 0.936), vec2(-0.850, 1.150), vec2(-1.150, 1.100)));
-  d = min(d, sdBezier(p, vec2(-1.150, 1.100), vec2(-1.450, 1.050), vec2(-1.700, 1.350)));
-  d = min(d, sdBezier(p, vec2(-1.700, 1.350), vec2(-1.950, 1.650), vec2(-2.300, 1.600)));
-  d = min(d, sdBezier(p, vec2(-2.300, 1.600), vec2(-2.650, 1.550), vec2(-2.950, 1.900)));
-  d = min(d, sdBezier(p, vec2(-2.950, 1.900), vec2(-3.250, 2.250), vec2(-3.950, 2.550)));
+  d = min(d, sdBezierTrim(p, vec2(-0.371, 0.515), vec2(-0.580, 0.722), vec2(-0.715, 0.936), 5.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.715, 0.936), vec2(-0.850, 1.150), vec2(-1.150, 1.100), 4.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.150, 1.100), vec2(-1.450, 1.050), vec2(-1.700, 1.350), 3.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.700, 1.350), vec2(-1.950, 1.650), vec2(-2.300, 1.600), 2.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-2.300, 1.600), vec2(-2.650, 1.550), vec2(-2.950, 1.900), 1.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-2.950, 1.900), vec2(-3.250, 2.250), vec2(-3.950, 2.550), 0.0, 6.0, prog, true));
   return d;
 }
 
-float sdCurve1ExtB(vec2 p) {
+float sdCurve1ExtB(vec2 p, float prog) {
   if (p.x < -3.995 || p.x > -0.675 || p.y < -1.295 || p.y > 0.020) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-0.720, -0.292), vec2(-0.980, -0.025), vec2(-1.165, -0.102)));
-  d = min(d, sdBezier(p, vec2(-1.165, -0.102), vec2(-1.350, -0.180), vec2(-1.550, -0.415)));
-  d = min(d, sdBezier(p, vec2(-1.550, -0.415), vec2(-1.750, -0.650), vec2(-2.050, -0.550)));
-  d = min(d, sdBezier(p, vec2(-2.050, -0.550), vec2(-2.350, -0.450), vec2(-2.650, -0.700)));
-  d = min(d, sdBezier(p, vec2(-2.650, -0.700), vec2(-2.950, -0.950), vec2(-3.300, -0.850)));
-  d = min(d, sdBezier(p, vec2(-3.300, -0.850), vec2(-3.650, -0.750), vec2(-3.950, -1.250)));
+  d = min(d, sdBezierTrim(p, vec2(-0.720, -0.292), vec2(-0.980, -0.025), vec2(-1.165, -0.102), 5.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.165, -0.102), vec2(-1.350, -0.180), vec2(-1.550, -0.415), 4.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.550, -0.415), vec2(-1.750, -0.650), vec2(-2.050, -0.550), 3.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-2.050, -0.550), vec2(-2.350, -0.450), vec2(-2.650, -0.700), 2.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-2.650, -0.700), vec2(-2.950, -0.950), vec2(-3.300, -0.850), 1.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-3.300, -0.850), vec2(-3.650, -0.750), vec2(-3.950, -1.250), 0.0, 6.0, prog, true));
   return d;
 }
 
-float sdCurve2ExtA(vec2 p) {
+float sdCurve2ExtA(vec2 p, float prog) {
   if (p.x < 0.675 || p.x > 3.995 || p.y < -0.895 || p.y > 0.267) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(0.720, -0.042), vec2(0.960, 0.222), vec2(1.170, 0.186)));
-  d = min(d, sdBezier(p, vec2(1.170, 0.186), vec2(1.380, 0.150), vec2(1.615, -0.085)));
-  d = min(d, sdBezier(p, vec2(1.615, -0.085), vec2(1.850, -0.320), vec2(2.150, -0.185)));
-  d = min(d, sdBezier(p, vec2(2.150, -0.185), vec2(2.450, -0.050), vec2(2.750, -0.300)));
-  d = min(d, sdBezier(p, vec2(2.750, -0.300), vec2(3.050, -0.550), vec2(3.350, -0.450)));
-  d = min(d, sdBezier(p, vec2(3.350, -0.450), vec2(3.650, -0.350), vec2(3.950, -0.850)));
+  d = min(d, sdBezierTrim(p, vec2(0.720, -0.042), vec2(0.960, 0.222), vec2(1.170, 0.186), 5.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(1.170, 0.186), vec2(1.380, 0.150), vec2(1.615, -0.085), 4.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(1.615, -0.085), vec2(1.850, -0.320), vec2(2.150, -0.185), 3.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(2.150, -0.185), vec2(2.450, -0.050), vec2(2.750, -0.300), 2.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(2.750, -0.300), vec2(3.050, -0.550), vec2(3.350, -0.450), 1.0, 6.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(3.350, -0.450), vec2(3.650, -0.350), vec2(3.950, -0.850), 0.0, 6.0, prog, true));
   return d;
 }
 
-float sdCurve2ExtB(vec2 p) {
+float sdCurve2ExtB(vec2 p, float prog) {
   if (p.x < 0.325 || p.x > 1.495 || p.y < -2.845 || p.y > -0.470) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(0.456, -0.515), vec2(0.370, -0.779), vec2(0.495, -1.000)));
-  d = min(d, sdBezier(p, vec2(0.495, -1.000), vec2(0.620, -1.220), vec2(0.785, -1.385)));
-  d = min(d, sdBezier(p, vec2(0.785, -1.385), vec2(0.950, -1.550), vec2(0.815, -1.825)));
-  d = min(d, sdBezier(p, vec2(0.815, -1.825), vec2(0.680, -2.100), vec2(0.915, -2.325)));
-  d = min(d, sdBezier(p, vec2(0.915, -2.325), vec2(1.150, -2.550), vec2(1.450, -2.800)));
+  d = min(d, sdBezierTrim(p, vec2(0.456, -0.515), vec2(0.370, -0.779), vec2(0.495, -1.000), 4.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.495, -1.000), vec2(0.620, -1.220), vec2(0.785, -1.385), 3.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.785, -1.385), vec2(0.950, -1.550), vec2(0.815, -1.825), 2.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.815, -1.825), vec2(0.680, -2.100), vec2(0.915, -2.325), 1.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.915, -2.325), vec2(1.150, -2.550), vec2(1.450, -2.800), 0.0, 5.0, prog, true));
   return d;
 }
 
-float sdCurve3ExtA(vec2 p) {
+float sdCurve3ExtA(vec2 p, float prog) {
   if (p.x < 0.675 || p.x > 3.995 || p.y < 0.460 || p.y > 1.895) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(0.720, 0.505), vec2(1.080, 0.714), vec2(1.315, 0.667)));
-  d = min(d, sdBezier(p, vec2(1.315, 0.667), vec2(1.550, 0.620), vec2(1.765, 0.870)));
-  d = min(d, sdBezier(p, vec2(1.765, 0.870), vec2(1.980, 1.120), vec2(2.280, 1.070)));
-  d = min(d, sdBezier(p, vec2(2.280, 1.070), vec2(2.580, 1.020), vec2(2.865, 1.335)));
-  d = min(d, sdBezier(p, vec2(2.865, 1.335), vec2(3.150, 1.650), vec2(3.950, 1.850)));
+  d = min(d, sdBezierTrim(p, vec2(0.720, 0.505), vec2(1.080, 0.714), vec2(1.315, 0.667), 4.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(1.315, 0.667), vec2(1.550, 0.620), vec2(1.765, 0.870), 3.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(1.765, 0.870), vec2(1.980, 1.120), vec2(2.280, 1.070), 2.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(2.280, 1.070), vec2(2.580, 1.020), vec2(2.865, 1.335), 1.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(2.865, 1.335), vec2(3.150, 1.650), vec2(3.950, 1.850), 0.0, 5.0, prog, true));
   return d;
 }
 
-float sdCurve3ExtB(vec2 p) {
+float sdCurve3ExtB(vec2 p, float prog) {
   if (p.x < -0.395 || p.x > 0.325 || p.y < -2.795 || p.y > -0.470) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(0.172, -0.515), vec2(0.040, -0.800), vec2(-0.155, -0.990)));
-  d = min(d, sdBezier(p, vec2(-0.155, -0.990), vec2(-0.350, -1.180), vec2(-0.265, -1.465)));
-  d = min(d, sdBezier(p, vec2(-0.265, -1.465), vec2(-0.180, -1.750), vec2(0.050, -1.950)));
-  d = min(d, sdBezier(p, vec2(0.050, -1.950), vec2(0.280, -2.150), vec2(0.050, -2.750)));
+  d = min(d, sdBezierTrim(p, vec2(0.172, -0.515), vec2(0.040, -0.800), vec2(-0.155, -0.990), 3.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.155, -0.990), vec2(-0.350, -1.180), vec2(-0.265, -1.465), 2.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.265, -1.465), vec2(-0.180, -1.750), vec2(0.050, -1.950), 1.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.050, -1.950), vec2(0.280, -2.150), vec2(0.050, -2.750), 0.0, 4.0, prog, true));
   return d;
 }
 
-float sdCurve4ExtA(vec2 p) {
+float sdCurve4ExtA(vec2 p, float prog) {
   if (p.x < -0.395 || p.x > 0.595 || p.y < 0.470 || p.y > 2.845) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(0.068, 0.515), vec2(0.260, 0.765), vec2(0.405, 0.972)));
-  d = min(d, sdBezier(p, vec2(0.405, 0.972), vec2(0.550, 1.180), vec2(0.350, 1.430)));
-  d = min(d, sdBezier(p, vec2(0.350, 1.430), vec2(0.150, 1.680), vec2(-0.100, 1.865)));
-  d = min(d, sdBezier(p, vec2(-0.100, 1.865), vec2(-0.350, 2.050), vec2(-0.085, 2.300)));
-  d = min(d, sdBezier(p, vec2(-0.085, 2.300), vec2(0.180, 2.550), vec2(0.450, 2.800)));
+  d = min(d, sdBezierTrim(p, vec2(0.068, 0.515), vec2(0.260, 0.765), vec2(0.405, 0.972), 4.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.405, 0.972), vec2(0.550, 1.180), vec2(0.350, 1.430), 3.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.350, 1.430), vec2(0.150, 1.680), vec2(-0.100, 1.865), 2.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.100, 1.865), vec2(-0.350, 2.050), vec2(-0.085, 2.300), 1.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.085, 2.300), vec2(0.180, 2.550), vec2(0.450, 2.800), 0.0, 5.0, prog, true));
   return d;
 }
 
-float sdCurve4ExtB(vec2 p) {
+float sdCurve4ExtB(vec2 p, float prog) {
   if (p.x < -3.995 || p.x > -0.675 || p.y < -0.132 || p.y > 0.895) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-0.720, -0.087), vec2(-1.120, -0.067), vec2(-1.335, 0.141)));
-  d = min(d, sdBezier(p, vec2(-1.335, 0.141), vec2(-1.550, 0.350), vec2(-1.850, 0.265)));
-  d = min(d, sdBezier(p, vec2(-1.850, 0.265), vec2(-2.150, 0.180), vec2(-2.450, 0.415)));
-  d = min(d, sdBezier(p, vec2(-2.450, 0.415), vec2(-2.750, 0.650), vec2(-3.100, 0.550)));
-  d = min(d, sdBezier(p, vec2(-3.100, 0.550), vec2(-3.450, 0.450), vec2(-3.950, 0.850)));
+  d = min(d, sdBezierTrim(p, vec2(-0.720, -0.087), vec2(-1.120, -0.067), vec2(-1.335, 0.141), 4.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.335, 0.141), vec2(-1.550, 0.350), vec2(-1.850, 0.265), 3.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.850, 0.265), vec2(-2.150, 0.180), vec2(-2.450, 0.415), 2.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-2.450, 0.415), vec2(-2.750, 0.650), vec2(-3.100, 0.550), 1.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-3.100, 0.550), vec2(-3.450, 0.450), vec2(-3.950, 0.850), 0.0, 5.0, prog, true));
   return d;
 }
 
-float sdCurve5ExtA(vec2 p) {
+float sdCurve5ExtA(vec2 p, float prog) {
   if (p.x < -1.425 || p.x > -0.647 || p.y < 0.470 || p.y > 2.845) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-0.706, 0.515), vec2(-0.692, 0.812), vec2(-0.906, 1.046)));
-  d = min(d, sdBezier(p, vec2(-0.906, 1.046), vec2(-1.120, 1.280), vec2(-1.000, 1.550)));
-  d = min(d, sdBezier(p, vec2(-1.000, 1.550), vec2(-0.880, 1.820), vec2(-1.130, 2.050)));
-  d = min(d, sdBezier(p, vec2(-1.130, 2.050), vec2(-1.380, 2.280), vec2(-1.150, 2.800)));
+  d = min(d, sdBezierTrim(p, vec2(-0.706, 0.515), vec2(-0.692, 0.812), vec2(-0.906, 1.046), 3.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.906, 1.046), vec2(-1.120, 1.280), vec2(-1.000, 1.550), 2.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.000, 1.550), vec2(-0.880, 1.820), vec2(-1.130, 2.050), 1.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.130, 2.050), vec2(-1.380, 2.280), vec2(-1.150, 2.800), 0.0, 4.0, prog, true));
   return d;
 }
 
-float sdCurve5ExtB(vec2 p) {
+float sdCurve5ExtB(vec2 p, float prog) {
   if (p.x < -1.995 || p.x > -0.265 || p.y < -2.845 || p.y > -0.470) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-0.496, -0.515), vec2(-0.310, -0.753), vec2(-0.495, -0.966)));
-  d = min(d, sdBezier(p, vec2(-0.495, -0.966), vec2(-0.680, -1.180), vec2(-0.950, -1.330)));
-  d = min(d, sdBezier(p, vec2(-0.950, -1.330), vec2(-1.220, -1.480), vec2(-1.135, -1.790)));
-  d = min(d, sdBezier(p, vec2(-1.135, -1.790), vec2(-1.050, -2.100), vec2(-1.350, -2.325)));
-  d = min(d, sdBezier(p, vec2(-1.350, -2.325), vec2(-1.650, -2.550), vec2(-1.950, -2.800)));
+  d = min(d, sdBezierTrim(p, vec2(-0.496, -0.515), vec2(-0.310, -0.753), vec2(-0.495, -0.966), 4.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.495, -0.966), vec2(-0.680, -1.180), vec2(-0.950, -1.330), 3.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.950, -1.330), vec2(-1.220, -1.480), vec2(-1.135, -1.790), 2.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.135, -1.790), vec2(-1.050, -2.100), vec2(-1.350, -2.325), 1.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-1.350, -2.325), vec2(-1.650, -2.550), vec2(-1.950, -2.800), 0.0, 5.0, prog, true));
   return d;
 }
 
-float sdCurve6ExtA(vec2 p) {
+float sdCurve6ExtA(vec2 p, float prog) {
   if (p.x < 0.417 || p.x > 1.465 || p.y < 0.470 || p.y > 2.845) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(0.462, 0.515), vec2(0.680, 0.823), vec2(0.865, 1.036)));
-  d = min(d, sdBezier(p, vec2(0.865, 1.036), vec2(1.050, 1.250), vec2(0.950, 1.550)));
-  d = min(d, sdBezier(p, vec2(0.950, 1.550), vec2(0.850, 1.850), vec2(1.135, 2.050)));
-  d = min(d, sdBezier(p, vec2(1.135, 2.050), vec2(1.420, 2.250), vec2(1.250, 2.800)));
+  d = min(d, sdBezierTrim(p, vec2(0.462, 0.515), vec2(0.680, 0.823), vec2(0.865, 1.036), 3.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.865, 1.036), vec2(1.050, 1.250), vec2(0.950, 1.550), 2.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.950, 1.550), vec2(0.850, 1.850), vec2(1.135, 2.050), 1.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(1.135, 2.050), vec2(1.420, 2.250), vec2(1.250, 2.800), 0.0, 4.0, prog, true));
   return d;
 }
 
-float sdCurve6ExtB(vec2 p) {
+float sdCurve6ExtB(vec2 p, float prog) {
   if (p.x < 0.315 || p.x > 3.195 || p.y < -2.795 || p.y > -0.470) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(0.581, -0.515), vec2(0.360, -0.678), vec2(0.620, -0.864)));
-  d = min(d, sdBezier(p, vec2(0.620, -0.864), vec2(0.880, -1.050), vec2(1.180, -1.150)));
-  d = min(d, sdBezier(p, vec2(1.180, -1.150), vec2(1.480, -1.250), vec2(1.700, -1.550)));
-  d = min(d, sdBezier(p, vec2(1.700, -1.550), vec2(1.920, -1.850), vec2(2.235, -1.950)));
-  d = min(d, sdBezier(p, vec2(2.235, -1.950), vec2(2.550, -2.050), vec2(3.150, -2.750)));
+  d = min(d, sdBezierTrim(p, vec2(0.581, -0.515), vec2(0.360, -0.678), vec2(0.620, -0.864), 4.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.620, -0.864), vec2(0.880, -1.050), vec2(1.180, -1.150), 3.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(1.180, -1.150), vec2(1.480, -1.250), vec2(1.700, -1.550), 2.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(1.700, -1.550), vec2(1.920, -1.850), vec2(2.235, -1.950), 1.0, 5.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(2.235, -1.950), vec2(2.550, -2.050), vec2(3.150, -2.750), 0.0, 5.0, prog, true));
   return d;
 }
 
-float sdCurve7ExtA(vec2 p) {
+float sdCurve7ExtA(vec2 p, float prog) {
   if (p.x < -0.895 || p.x > -0.306 || p.y < -2.845 || p.y > -0.470) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-0.351, -0.515), vec2(-0.360, -0.785), vec2(-0.555, -0.968)));
-  d = min(d, sdBezier(p, vec2(-0.555, -0.968), vec2(-0.750, -1.150), vec2(-0.635, -1.415)));
-  d = min(d, sdBezier(p, vec2(-0.635, -1.415), vec2(-0.520, -1.680), vec2(-0.685, -1.965)));
-  d = min(d, sdBezier(p, vec2(-0.685, -1.965), vec2(-0.850, -2.250), vec2(-0.620, -2.800)));
+  d = min(d, sdBezierTrim(p, vec2(-0.351, -0.515), vec2(-0.360, -0.785), vec2(-0.555, -0.968), 3.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.555, -0.968), vec2(-0.750, -1.150), vec2(-0.635, -1.415), 2.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.635, -1.415), vec2(-0.520, -1.680), vec2(-0.685, -1.965), 1.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(-0.685, -1.965), vec2(-0.850, -2.250), vec2(-0.620, -2.800), 0.0, 4.0, prog, true));
   return d;
 }
 
-float sdCurve7ExtB(vec2 p) {
+float sdCurve7ExtB(vec2 p, float prog) {
   if (p.x < -0.049 || p.x > 0.525 || p.y < -2.845 || p.y > -0.470) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-0.004, -0.515), vec2(0.025, -0.785), vec2(0.188, -0.968)));
-  d = min(d, sdBezier(p, vec2(0.188, -0.968), vec2(0.350, -1.150), vec2(0.235, -1.400)));
-  d = min(d, sdBezier(p, vec2(0.235, -1.400), vec2(0.120, -1.650), vec2(0.300, -1.925)));
-  d = min(d, sdBezier(p, vec2(0.300, -1.925), vec2(0.480, -2.200), vec2(0.250, -2.800)));
+  d = min(d, sdBezierTrim(p, vec2(-0.004, -0.515), vec2(0.025, -0.785), vec2(0.188, -0.968), 3.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.188, -0.968), vec2(0.350, -1.150), vec2(0.235, -1.400), 2.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.235, -1.400), vec2(0.120, -1.650), vec2(0.300, -1.925), 1.0, 4.0, prog, true));
+  d = min(d, sdBezierTrim(p, vec2(0.300, -1.925), vec2(0.480, -2.200), vec2(0.250, -2.800), 0.0, 4.0, prog, true));
   return d;
 }
 
-float sdCurve8(vec2 p) {
+float sdCurve8(vec2 p, float prog) {
   if (p.x < -3.995 || p.x > -1.505 || p.y < 1.205 || p.y > 2.845) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-3.950, 1.550), vec2(-3.250, 1.350), vec2(-2.950, 1.650)));
-  d = min(d, sdBezier(p, vec2(-2.950, 1.650), vec2(-2.650, 1.950), vec2(-2.350, 1.600)));
-  d = min(d, sdBezier(p, vec2(-2.350, 1.600), vec2(-2.050, 1.250), vec2(-1.800, 1.650)));
-  d = min(d, sdBezier(p, vec2(-1.800, 1.650), vec2(-1.550, 2.050), vec2(-1.850, 2.800)));
+  d = min(d, sdBezierTrim(p, vec2(-3.950, 1.550), vec2(-3.250, 1.350), vec2(-2.950, 1.650), 0.0, 4.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.950, 1.650), vec2(-2.650, 1.950), vec2(-2.350, 1.600), 1.0, 4.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.350, 1.600), vec2(-2.050, 1.250), vec2(-1.800, 1.650), 2.0, 4.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-1.800, 1.650), vec2(-1.550, 2.050), vec2(-1.850, 2.800), 3.0, 4.0, prog, false));
   return d;
 }
 
-float sdCurve9(vec2 p) {
+float sdCurve9(vec2 p, float prog) {
   if (p.x < 1.805 || p.x > 3.995 || p.y < 0.605 || p.y > 2.845) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(2.150, 2.800), vec2(2.450, 2.050), vec2(2.150, 1.750)));
-  d = min(d, sdBezier(p, vec2(2.150, 1.750), vec2(1.850, 1.450), vec2(2.250, 1.150)));
-  d = min(d, sdBezier(p, vec2(2.250, 1.150), vec2(2.650, 0.850), vec2(3.000, 1.050)));
-  d = min(d, sdBezier(p, vec2(3.000, 1.050), vec2(3.350, 1.250), vec2(3.950, 0.650)));
+  d = min(d, sdBezierTrim(p, vec2(2.150, 2.800), vec2(2.450, 2.050), vec2(2.150, 1.750), 0.0, 4.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.150, 1.750), vec2(1.850, 1.450), vec2(2.250, 1.150), 1.0, 4.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.250, 1.150), vec2(2.650, 0.850), vec2(3.000, 1.050), 2.0, 4.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(3.000, 1.050), vec2(3.350, 1.250), vec2(3.950, 0.650), 3.0, 4.0, prog, false));
   return d;
 }
 
-float sdCurve10(vec2 p) {
+float sdCurve10(vec2 p, float prog) {
   if (p.x < 1.405 || p.x > 3.995 || p.y < -1.895 || p.y > 0.795) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(3.950, -1.650), vec2(3.250, -1.350), vec2(2.900, -1.600)));
-  d = min(d, sdBezier(p, vec2(2.900, -1.600), vec2(2.550, -1.850), vec2(2.250, -1.500)));
-  d = min(d, sdBezier(p, vec2(2.250, -1.500), vec2(1.950, -1.150), vec2(2.150, -0.850)));
-  d = min(d, sdBezier(p, vec2(2.150, -0.850), vec2(2.350, -0.550), vec2(2.000, -0.400)));
-  d = min(d, sdBezier(p, vec2(2.000, -0.400), vec2(1.650, -0.250), vec2(1.550, 0.100)));
-  d = min(d, sdBezier(p, vec2(1.550, 0.100), vec2(1.450, 0.450), vec2(1.800, 0.600)));
-  d = min(d, sdBezier(p, vec2(1.800, 0.600), vec2(2.150, 0.750), vec2(2.450, 0.500)));
-  d = min(d, sdBezier(p, vec2(2.450, 0.500), vec2(2.750, 0.250), vec2(3.100, 0.300)));
-  d = min(d, sdBezier(p, vec2(3.100, 0.300), vec2(3.450, 0.350), vec2(3.950, -0.150)));
+  d = min(d, sdBezierTrim(p, vec2(3.950, -1.650), vec2(3.250, -1.350), vec2(2.900, -1.600), 0.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.900, -1.600), vec2(2.550, -1.850), vec2(2.250, -1.500), 1.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.250, -1.500), vec2(1.950, -1.150), vec2(2.150, -0.850), 2.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.150, -0.850), vec2(2.350, -0.550), vec2(2.000, -0.400), 3.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.000, -0.400), vec2(1.650, -0.250), vec2(1.550, 0.100), 4.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(1.550, 0.100), vec2(1.450, 0.450), vec2(1.800, 0.600), 5.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(1.800, 0.600), vec2(2.150, 0.750), vec2(2.450, 0.500), 6.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.450, 0.500), vec2(2.750, 0.250), vec2(3.100, 0.300), 7.0, 9.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(3.100, 0.300), vec2(3.450, 0.350), vec2(3.950, -0.150), 8.0, 9.0, prog, false));
   return d;
 }
 
-float sdCurve11(vec2 p) {
+float sdCurve11(vec2 p, float prog) {
   if (p.x < -3.995 || p.x > -1.205 || p.y < -2.845 || p.y > -0.605) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-3.950, -2.050), vec2(-3.150, -1.650), vec2(-2.800, -1.950)));
-  d = min(d, sdBezier(p, vec2(-2.800, -1.950), vec2(-2.450, -2.250), vec2(-2.150, -1.900)));
-  d = min(d, sdBezier(p, vec2(-2.150, -1.900), vec2(-1.850, -1.550), vec2(-2.050, -1.200)));
-  d = min(d, sdBezier(p, vec2(-2.050, -1.200), vec2(-2.250, -0.850), vec2(-1.900, -0.750)));
-  d = min(d, sdBezier(p, vec2(-1.900, -0.750), vec2(-1.550, -0.650), vec2(-1.400, -0.900)));
-  d = min(d, sdBezier(p, vec2(-1.400, -0.900), vec2(-1.250, -1.150), vec2(-1.550, -1.500)));
-  d = min(d, sdBezier(p, vec2(-1.550, -1.500), vec2(-1.850, -1.850), vec2(-2.550, -2.800)));
+  d = min(d, sdBezierTrim(p, vec2(-3.950, -2.050), vec2(-3.150, -1.650), vec2(-2.800, -1.950), 0.0, 7.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.800, -1.950), vec2(-2.450, -2.250), vec2(-2.150, -1.900), 1.0, 7.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.150, -1.900), vec2(-1.850, -1.550), vec2(-2.050, -1.200), 2.0, 7.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.050, -1.200), vec2(-2.250, -0.850), vec2(-1.900, -0.750), 3.0, 7.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-1.900, -0.750), vec2(-1.550, -0.650), vec2(-1.400, -0.900), 4.0, 7.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-1.400, -0.900), vec2(-1.250, -1.150), vec2(-1.550, -1.500), 5.0, 7.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-1.550, -1.500), vec2(-1.850, -1.850), vec2(-2.550, -2.800), 6.0, 7.0, prog, false));
   return d;
 }
 
-float sdCurve12(vec2 p) {
+float sdCurve12(vec2 p, float prog) {
   if (p.x < -2.495 || p.x > 3.995 || p.y < 1.905 || p.y > 2.845) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-2.450, 2.800), vec2(-1.750, 2.350), vec2(-1.350, 2.500)));
-  d = min(d, sdBezier(p, vec2(-1.350, 2.500), vec2(-0.950, 2.650), vec2(-0.550, 2.400)));
-  d = min(d, sdBezier(p, vec2(-0.550, 2.400), vec2(-0.150, 2.150), vec2(0.300, 2.350)));
-  d = min(d, sdBezier(p, vec2(0.300, 2.350), vec2(0.750, 2.550), vec2(1.150, 2.250)));
-  d = min(d, sdBezier(p, vec2(1.150, 2.250), vec2(1.550, 1.950), vec2(1.900, 2.150)));
-  d = min(d, sdBezier(p, vec2(1.900, 2.150), vec2(2.250, 2.350), vec2(2.600, 2.150)));
-  d = min(d, sdBezier(p, vec2(2.600, 2.150), vec2(2.950, 1.950), vec2(3.250, 2.200)));
-  d = min(d, sdBezier(p, vec2(3.250, 2.200), vec2(3.550, 2.450), vec2(3.950, 2.250)));
+  d = min(d, sdBezierTrim(p, vec2(-2.450, 2.800), vec2(-1.750, 2.350), vec2(-1.350, 2.500), 0.0, 8.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-1.350, 2.500), vec2(-0.950, 2.650), vec2(-0.550, 2.400), 1.0, 8.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-0.550, 2.400), vec2(-0.150, 2.150), vec2(0.300, 2.350), 2.0, 8.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(0.300, 2.350), vec2(0.750, 2.550), vec2(1.150, 2.250), 3.0, 8.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(1.150, 2.250), vec2(1.550, 1.950), vec2(1.900, 2.150), 4.0, 8.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(1.900, 2.150), vec2(2.250, 2.350), vec2(2.600, 2.150), 5.0, 8.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(2.600, 2.150), vec2(2.950, 1.950), vec2(3.250, 2.200), 6.0, 8.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(3.250, 2.200), vec2(3.550, 2.450), vec2(3.950, 2.250), 7.0, 8.0, prog, false));
   return d;
 }
 
-float sdCurve13(vec2 p) {
+float sdCurve13(vec2 p, float prog) {
   if (p.x < -3.995 || p.x > -1.805 || p.y < -0.395 || p.y > 1.195) return 1e5;
   float d = 1e5;
-  d = min(d, sdBezier(p, vec2(-3.950, -0.150), vec2(-3.250, 0.250), vec2(-3.050, -0.050)));
-  d = min(d, sdBezier(p, vec2(-3.050, -0.050), vec2(-2.850, -0.350), vec2(-2.500, -0.150)));
-  d = min(d, sdBezier(p, vec2(-2.500, -0.150), vec2(-2.150, 0.050), vec2(-2.000, 0.400)));
-  d = min(d, sdBezier(p, vec2(-2.000, 0.400), vec2(-1.850, 0.750), vec2(-2.150, 0.900)));
-  d = min(d, sdBezier(p, vec2(-2.150, 0.900), vec2(-2.450, 1.050), vec2(-2.800, 0.900)));
-  d = min(d, sdBezier(p, vec2(-2.800, 0.900), vec2(-3.150, 0.750), vec2(-3.950, 1.150)));
+  d = min(d, sdBezierTrim(p, vec2(-3.950, -0.150), vec2(-3.250, 0.250), vec2(-3.050, -0.050), 0.0, 6.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-3.050, -0.050), vec2(-2.850, -0.350), vec2(-2.500, -0.150), 1.0, 6.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.500, -0.150), vec2(-2.150, 0.050), vec2(-2.000, 0.400), 2.0, 6.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.000, 0.400), vec2(-1.850, 0.750), vec2(-2.150, 0.900), 3.0, 6.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.150, 0.900), vec2(-2.450, 1.050), vec2(-2.800, 0.900), 4.0, 6.0, prog, false));
+  d = min(d, sdBezierTrim(p, vec2(-2.800, 0.900), vec2(-3.150, 0.750), vec2(-3.950, 1.150), 5.0, 6.0, prog, false));
   return d;
 }
 
@@ -496,7 +524,15 @@ float evalPencilStroke(
   return stroke * graphite;
 }
 
+float evalCurveProgress(float delay, float span, float startOffset) {
+  float localT = clamp((uDrawProgress - delay) / span, 0.0, 1.0);
+  if (localT <= 0.0) return 0.0;
+  return mix(startOffset, 1.0, localT);
+}
+
 float evalFloorPencilMask(vec2 xz) {
+  if (uDrawProgress <= 0.001) return 0.0;
+
   float scaleDiv = max(uRibbonScale, 0.2);
   vec2 rel = xz - uPencilCenterXZ;
   vec2 p = vec2(rel.x, -rel.y) / (max(uPatternWorldHeight, 0.5) * scaleDiv);
@@ -511,13 +547,29 @@ float evalFloorPencilMask(vec2 xz) {
   float pxSize = clamp(length(vec2(length(dpdx), length(dpdy))) * 0.85, 0.0006, 0.028);
   float strokeWidth = uRibbonWidth / max(pow(scaleDiv, 0.8), 0.2);
 
-  float d1 = min(sdCurve1(qp), min(sdCurve1ExtA(qp), sdCurve1ExtB(qp)));
-  float d2 = min(sdCurve2(qp), min(sdCurve2ExtA(qp), sdCurve2ExtB(qp)));
-  float d3 = min(sdCurve3(qp), min(sdCurve3ExtA(qp), sdCurve3ExtB(qp)));
-  float d4 = min(sdCurve4(qp), min(sdCurve4ExtA(qp), sdCurve4ExtB(qp)));
-  float d5 = min(sdCurve5(qp), min(sdCurve5ExtA(qp), sdCurve5ExtB(qp)));
-  float d6 = min(sdCurve6(qp), min(sdCurve6ExtA(qp), sdCurve6ExtB(qp)));
-  float d7 = min(sdCurve7(qp), min(sdCurve7ExtA(qp), sdCurve7ExtB(qp)));
+  float p1a = evalCurveProgress(0.00, 0.78, 0.28);
+  float p1b = evalCurveProgress(0.14, 0.76, 0.28);
+  float p2a = evalCurveProgress(0.06, 0.76, 0.28);
+  float p2b = evalCurveProgress(0.18, 0.74, 0.24);
+  float p3a = evalCurveProgress(0.04, 0.78, 0.28);
+  float p3b = evalCurveProgress(0.20, 0.72, 0.24);
+  float p4a = evalCurveProgress(0.10, 0.75, 0.24);
+  float p4b = evalCurveProgress(0.08, 0.78, 0.28);
+  float p5a = evalCurveProgress(0.16, 0.72, 0.24);
+  float p5b = evalCurveProgress(0.12, 0.76, 0.26);
+  float p6a = evalCurveProgress(0.22, 0.72, 0.24);
+  float p6b = evalCurveProgress(0.05, 0.78, 0.28);
+  float p7a = evalCurveProgress(0.24, 0.70, 0.24);
+  float p7b = evalCurveProgress(0.15, 0.74, 0.24);
+
+  float innerGate = step(0.88, uDrawProgress);
+  float d1 = min(innerGate > 0.5 ? sdCurve1(qp) : 1e5, min(sdCurve1ExtA(qp, p1a), sdCurve1ExtB(qp, p1b)));
+  float d2 = min(innerGate > 0.5 ? sdCurve2(qp) : 1e5, min(sdCurve2ExtA(qp, p2a), sdCurve2ExtB(qp, p2b)));
+  float d3 = min(innerGate > 0.5 ? sdCurve3(qp) : 1e5, min(sdCurve3ExtA(qp, p3a), sdCurve3ExtB(qp, p3b)));
+  float d4 = min(innerGate > 0.5 ? sdCurve4(qp) : 1e5, min(sdCurve4ExtA(qp, p4a), sdCurve4ExtB(qp, p4b)));
+  float d5 = min(innerGate > 0.5 ? sdCurve5(qp) : 1e5, min(sdCurve5ExtA(qp, p5a), sdCurve5ExtB(qp, p5b)));
+  float d6 = min(innerGate > 0.5 ? sdCurve6(qp) : 1e5, min(sdCurve6ExtA(qp, p6a), sdCurve6ExtB(qp, p6b)));
+  float d7 = min(innerGate > 0.5 ? sdCurve7(qp) : 1e5, min(sdCurve7ExtA(qp, p7a), sdCurve7ExtB(qp, p7b)));
 
   float m = evalPencilStroke(d1, qp, vec2(1.3, 4.1), pxSize, strokeWidth);
   m = max(m, evalPencilStroke(d2, qp, vec2(7.2, 2.8), pxSize, strokeWidth));
@@ -526,16 +578,17 @@ float evalFloorPencilMask(vec2 xz) {
   m = max(m, evalPencilStroke(d5, qp, vec2(5.5, 12.9), pxSize, strokeWidth));
   m = max(m, evalPencilStroke(d6, qp, vec2(9.1, 6.3), pxSize, strokeWidth));
   m = max(m, evalPencilStroke(d7, qp, vec2(2.6, 15.4), pxSize, strokeWidth));
-  m = max(m, evalPencilStroke(sdCurve8(qp), qp, vec2(14.2, 3.7), pxSize, strokeWidth));
-  m = max(m, evalPencilStroke(sdCurve9(qp), qp, vec2(6.8, 17.1), pxSize, strokeWidth));
-  m = max(m, evalPencilStroke(sdCurve10(qp), qp, vec2(18.5, 9.4), pxSize, strokeWidth));
-  m = max(m, evalPencilStroke(sdCurve11(qp), qp, vec2(4.4, 21.3), pxSize, strokeWidth));
-  m = max(m, evalPencilStroke(sdCurve12(qp), qp, vec2(22.1, 11.8), pxSize, strokeWidth));
-  m = max(m, evalPencilStroke(sdCurve13(qp), qp, vec2(12.7, 25.6), pxSize, strokeWidth));
+  m = max(m, evalPencilStroke(sdCurve8(qp, evalCurveProgress(0.02, 0.75, 0.12)), qp, vec2(14.2, 3.7), pxSize, strokeWidth));
+  m = max(m, evalPencilStroke(sdCurve9(qp, evalCurveProgress(0.11, 0.74, 0.12)), qp, vec2(6.8, 17.1), pxSize, strokeWidth));
+  m = max(m, evalPencilStroke(sdCurve10(qp, evalCurveProgress(0.03, 0.82, 0.16)), qp, vec2(18.5, 9.4), pxSize, strokeWidth));
+  m = max(m, evalPencilStroke(sdCurve11(qp, evalCurveProgress(0.09, 0.80, 0.16)), qp, vec2(4.4, 21.3), pxSize, strokeWidth));
+  m = max(m, evalPencilStroke(sdCurve12(qp, evalCurveProgress(0.07, 0.76, 0.10)), qp, vec2(22.1, 11.8), pxSize, strokeWidth));
+  m = max(m, evalPencilStroke(sdCurve13(qp, evalCurveProgress(0.13, 0.78, 0.16)), qp, vec2(12.7, 25.6), pxSize, strokeWidth));
 
   float outerMask = evalPencilOuterMask(xz);
   float outerFade = smoothstep(12.5, 9.0, length(rel));
-  return m * outerMask * outerFade * uRibbonOpacity;
+  float drawFade = smoothstep(0.0, 0.06, uDrawProgress);
+  return m * outerMask * outerFade * uRibbonOpacity * drawFade;
 }
 `;
 
@@ -547,6 +600,7 @@ const bindFloorPencilUniforms = (shader, pencilUniforms) => {
   shader.uniforms.uRibbonScale = pencilUniforms.uRibbonScale;
   shader.uniforms.uRibbonWidth = pencilUniforms.uRibbonWidth;
   shader.uniforms.uRibbonOpacity = pencilUniforms.uRibbonOpacity;
+  shader.uniforms.uDrawProgress = pencilUniforms.uDrawProgress;
 };
 
 export const createSceneSurfaceMaterial = (
@@ -689,7 +743,7 @@ export const createFloorPencilMaterial = (pencilUniforms) => {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  material.customProgramCacheKey = () => "floor-pencil-shader-v4";
+  material.customProgramCacheKey = () => "floor-pencil-shader-v5";
   material.onBeforeCompile = (shader) => {
     bindFloorPencilUniforms(shader, pencilUniforms);
     shader.vertexShader = shader.vertexShader

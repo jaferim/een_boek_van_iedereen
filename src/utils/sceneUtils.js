@@ -1,3 +1,4 @@
+import gsap from "gsap";
 import * as THREE from "three";
 import { updateSketchOutlineMaterial } from "../shaders/sceneShaders";
 import {
@@ -434,3 +435,105 @@ export function splitPlantAndPotGeometry(geo, objectName) {
   splitGeo.addGroup(potIndices.length, plantIndices.length, 1);
   return splitGeo;
 }
+
+const FURNITURE_AND_PLANT_ORDER = [
+  "Cube.001",
+  "Cube.003",
+  "Cube",
+  "ZZPlant",
+  "geometry_0",
+];
+
+/**
+ * Builds the GSAP intro timeline scaling furniture/plants in before the book drops,
+ * then popping the table into place as the falling book approaches it.
+ */
+export const createSceneIntroTimeline = (animEntries, floorPencilUniforms) => {
+  const tableEntry = animEntries.find((e) => e.objectName === "Circle");
+  const propEntries = animEntries
+    .filter((e) => e.objectName !== "Circle")
+    .sort((a, b) => {
+      const ia = FURNITURE_AND_PLANT_ORDER.indexOf(a.objectName);
+      const ib = FURNITURE_AND_PLANT_ORDER.indexOf(b.objectName);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+
+  for (const entry of animEntries) {
+    entry.mesh.visible = false;
+    entry.mesh.scale.set(0, 0, 0);
+  }
+
+  const tl = gsap.timeline();
+
+  if (floorPencilUniforms?.uDrawProgress) {
+    floorPencilUniforms.uDrawProgress.value = 0;
+    tl.to(
+      floorPencilUniforms.uDrawProgress,
+      {
+        value: 1,
+        duration: 10,
+        ease: "power3.out",
+      },
+      0,
+    );
+  }
+
+  propEntries.forEach((entry, idx) => {
+    const proxy = { s: 0 };
+    tl.to(
+      proxy,
+      {
+        s: 1,
+        duration: 0.55,
+        ease: "back.out(1.7)",
+        onStart: () => {
+          entry.mesh.visible = true;
+        },
+        onUpdate: () => {
+          entry.mesh.scale
+            .copy(entry.baseScale)
+            .multiplyScalar(Math.max(0, proxy.s));
+        },
+        onComplete: () => {
+          entry.mesh.scale.copy(entry.baseScale);
+        },
+      },
+      2 + idx * 0.14,
+    );
+  });
+
+  if (tableEntry) {
+    const tableProxy = { s: 0 };
+    tl.to(
+      tableProxy,
+      {
+        s: 1,
+        duration: 0.48,
+        ease: "back.out(1.4)",
+        onStart: () => {
+          tableEntry.mesh.visible = true;
+        },
+        onUpdate: () => {
+          tableEntry.mesh.scale
+            .copy(tableEntry.baseScale)
+            .multiplyScalar(Math.max(0, tableProxy.s));
+        },
+        onComplete: () => {
+          tableEntry.mesh.scale.copy(tableEntry.baseScale);
+        },
+      },
+      2.45,
+    );
+  }
+
+  return () => {
+    tl.kill();
+    if (floorPencilUniforms?.uDrawProgress) {
+      floorPencilUniforms.uDrawProgress.value = 1;
+    }
+    for (const entry of animEntries) {
+      entry.mesh.visible = true;
+      entry.mesh.scale.copy(entry.baseScale);
+    }
+  };
+};

@@ -1,3 +1,4 @@
+import { useGSAP } from "@gsap/react";
 import {
   Environment,
   Html,
@@ -68,6 +69,7 @@ import {
   configurePaperTextures,
   createAttachedOutlineMesh,
   createFlatBoundaryOutlineGeometry,
+  createSceneIntroTimeline,
   createSharedPageGeometry,
   noopRaycast,
   splitPlantAndPotGeometry,
@@ -525,6 +527,7 @@ const Book = ({
 };
 
 const BookSceneEnvironment = ({
+  replayKey = 0,
   outlineEnabled = true,
   outlineThickness = 1,
   sketchWobble = 0.75,
@@ -542,6 +545,7 @@ const BookSceneEnvironment = ({
     sceneObject,
     surfaceEntries,
     outlineEntries,
+    animEntries,
     flatOutlineGeometries,
     floorPencilMaterial,
     floorPencilUniforms,
@@ -559,6 +563,7 @@ const BookSceneEnvironment = ({
 
     const surfaces = [];
     const entries = [];
+    const animatedMeshes = [];
     const extraGeometries = [];
     const worldScale = new THREE.Vector3();
     const worldPos = new THREE.Vector3();
@@ -669,17 +674,30 @@ const BookSceneEnvironment = ({
       mesh.add(outlineMesh);
 
       entries.push({ outlineMesh, material: outlineMat });
+      if (objectName !== "Circle.001") {
+        animatedMeshes.push({
+          mesh,
+          objectName,
+          baseScale: mesh.scale.clone(),
+        });
+      }
     }
 
     return {
       sceneObject: cloned,
       surfaceEntries: surfaces,
       outlineEntries: entries,
+      animEntries: animatedMeshes,
       flatOutlineGeometries: extraGeometries,
       floorPencilMaterial: floorMat,
       floorPencilUniforms: sharedPencilUniforms,
     };
   }, [scene, paperTextures]);
+
+  useGSAP(() => createSceneIntroTimeline(animEntries, floorPencilUniforms), {
+    dependencies: [animEntries, floorPencilUniforms, replayKey],
+    revertOnUpdate: true,
+  });
 
   useEffect(() => {
     return () => {
@@ -861,9 +879,9 @@ const App = () => {
     fillIntensity: 3,
     rimIntensity: 8,
     radialBlurEnabled: true,
-    radialBlurAmount: 24,
-    radialBlurStart: 32,
-    radialBlurEnd: 88,
+    radialBlurAmount: 21,
+    radialBlurStart: 54,
+    radialBlurEnd: 100,
     orbitEnabled: true,
   });
 
@@ -905,9 +923,9 @@ const App = () => {
       fillIntensity: 3,
       rimIntensity: 8,
       radialBlurEnabled: true,
-      radialBlurAmount: 24,
-      radialBlurStart: 32,
-      radialBlurEnd: 88,
+      radialBlurAmount: 21,
+      radialBlurStart: 54,
+      radialBlurEnd: 100,
       orbitEnabled: true,
     };
     bookGuiStateRef.current = state;
@@ -986,7 +1004,7 @@ const App = () => {
       .name("Max Blur (px)")
       .onChange(update);
     radialBlurFolder
-      .add(state, "radialBlurStart", 0, 80, 1)
+      .add(state, "radialBlurStart", 0, 95, 1)
       .name("Clear Center %")
       .onChange(update);
     radialBlurFolder
@@ -1126,6 +1144,7 @@ const App = () => {
             environmentIntensity={params.envIntensity}
           />
           <BookSceneEnvironment
+            replayKey={params.replayKey}
             outlineEnabled={params.outlineEnabled}
             outlineThickness={params.outlineThickness}
             sketchWobble={params.sketchWobble}
