@@ -1,0 +1,325 @@
+import { useGSAP } from "@gsap/react";
+import { useFrame, useThree } from "@react-three/fiber";
+import * as CANNON from "cannon-es";
+import gsap from "gsap";
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import {
+  BOOK_POSITION,
+  BOOK_ROTATION_Z,
+  BOOK_TABLE_SCALE,
+  CAMERA_CLOSE_VECTOR,
+  CAMERA_OVERHEAD_VECTOR,
+  CAMERA_TARGET_VECTOR,
+  COVER_DEPTH,
+  COVER_OUTLINE_BASE,
+  COVER_OVERHANG,
+  PAGE_HEIGHT,
+  PAGE_WIDTH,
+  SPINE_WIDTH,
+  TABLE_CENTER_XZ,
+  TABLE_TOP_Y,
+} from "../utils/sceneConstants";
+
+const CAMERA_FOLLOW_STAGGER = 0.22;
+const CAMERA_FOLLOW_DURATION = 1.65;
+const BOOK_DROP_DELAY = 2;
+const BOOK_DROP_HEIGHT = 2.4;
+const BOOK_OPEN_DURATION = 1.05;
+
+const BOOK_CLOSED_HALF_EXTENTS = new CANNON.Vec3(
+  (PAGE_WIDTH + COVER_OVERHANG + SPINE_WIDTH / 2) * BOOK_TABLE_SCALE * 0.5,
+  (COVER_DEPTH + COVER_OUTLINE_BASE.z) * BOOK_TABLE_SCALE,
+  (PAGE_HEIGHT + 0.05) * BOOK_TABLE_SCALE * 0.5,
+);
+const BOOK_BASE_QUAT = new THREE.Quaternion().setFromEuler(
+  new THREE.Euler(-Math.PI / 2, 0, BOOK_ROTATION_Z, "XYZ"),
+);
+const BOOK_YAW_QUAT = (() => {
+  const rightVec = new THREE.Vector3(1, 0, 0).applyQuaternion(BOOK_BASE_QUAT);
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const backVec = new THREE.Vector3().crossVectors(rightVec, upVec).normalize();
+  const mat = new THREE.Matrix4().makeBasis(rightVec, upVec, backVec);
+  return new THREE.Quaternion().setFromRotationMatrix(mat);
+})();
+const BOOK_YAW_INV_QUAT = BOOK_YAW_QUAT.clone().invert();
+const BOOK_DROP_INIT_TILT = new THREE.Quaternion().setFromEuler(
+  new THREE.Euler(0.11, 0, -0.08, "XYZ"),
+);
+
+export const initBookDropBody = (bookBody) => {
+  const initQuat = BOOK_DROP_INIT_TILT.clone().multiply(BOOK_YAW_QUAT);
+  bookBody.type = CANNON.Body.KINEMATIC;
+  bookBody.mass = 0;
+  bookBody.updateMassProperties();
+  bookBody.position.set(
+    BOOK_POSITION[0],
+    BOOK_POSITION[1] + BOOK_DROP_HEIGHT,
+    BOOK_POSITION[2],
+  );
+  bookBody.velocity.set(0, 0, 0);
+  bookBody.angularVelocity.set(0, 0, 0);
+  bookBody.quaternion.set(initQuat.x, initQuat.y, initQuat.z, initQuat.w);
+  bookBody.wakeUp();
+};
+
+export const setCameraPose = (camera, controls, positionVec, targetVec) => {
+  camera.position.copy(positionVec);
+  if (controls) {
+    controls.target.copy(targetVec);
+    controls.update();
+  } else {
+    camera.lookAt(targetVec);
+  }
+};
+
+export const useBookDropPhysics = ({
+  groupRef,
+  replayKey,
+  manualOpenKey,
+  onOpennessChange,
+  onAnimComplete,
+}) => {
+  const { camera, controls } = useThree();
+  const simRef = useRef(null);
+  const tempBodyQuatRef = useRef(new THREE.Quaternion());
+  const tempTiltQuatRef = useRef(new THREE.Quaternion());
+  const identityQuatRef = useRef(new THREE.Quaternion());
+
+  useGSAP(
+    (context) => {
+      if (groupRef.current) {
+        groupRef.current.position.set(
+          BOOK_POSITION[0],
+          BOOK_POSITION[1] + BOOK_DROP_HEIGHT,
+          BOOK_POSITION[2],
+        );
+        groupRef.current.quaternion
+          .copy(BOOK_DROP_INIT_TILT)
+          .multiply(BOOK_BASE_QUAT);
+      }
+      setCameraPose(
+        camera,
+        controls,
+        CAMERA_OVERHEAD_VECTOR,
+        CAMERA_TARGET_VECTOR,
+      );
+
+      const world = new CANNON.World({
+        gravity: new CANNON.Vec3(0, -9.81, 0),
+      });
+
+      const tableMat = new CANNON.Material("table");
+      const bookMat = new CANNON.Material("book");
+      world.addContactMaterial(
+        new CANNON.ContactMaterial(tableMat, bookMat, {
+          restitution: 0.24,
+          friction: 0.55,
+        }),
+      );
+
+      const tableBody = new CANNON.Body({
+        mass: 0,
+        material: tableMat,
+        shape: new CANNON.Box(new CANNON.Vec3(0.8, 0.1, 0.8)),
+        position: new CANNON.Vec3(
+          TABLE_CENTER_XZ[0],
+          TABLE_TOP_Y - 0.1,
+          TABLE_CENTER_XZ[1],
+        ),
+      });
+      world.addBody(tableBody);
+
+      const bookBody = new CANNON.Body({
+        mass: 0,
+        type: CANNON.Body.KINEMATIC,
+        material: bookMat,
+        shape: new CANNON.Box(BOOK_CLOSED_HALF_EXTENTS),
+        linearDamping: 0.08,
+        angularDamping: 0.45,
+      });
+      initBookDropBody(bookBody);
+      world.addBody(bookBody);
+
+      const sim = {
+        world,
+        bookBody,
+        dropped: false,
+        impacted: false,
+        openProgress: 0,
+        bookSettled: false,
+        cameraSettled: false,
+        completeFired: false,
+        lastReportedOpen: 0,
+        tl: null,
+        openTween: null,
+      };
+      simRef.current = sim;
+
+      const checkAllSettled = () => {
+        if (sim.bookSettled && sim.cameraSettled && !sim.completeFired) {
+          sim.completeFired = true;
+          onAnimComplete();
+        }
+      };
+
+      const camStartPos = CAMERA_OVERHEAD_VECTOR.clone();
+      const camProxy = { t: 0 };
+      const openProxy = { t: 0 };
+
+      const handleCollide = (event) => {
+        if (event.body !== tableBody || !sim.dropped || sim.impacted) return;
+        sim.impacted = true;
+        context.add(() => {
+          sim.openTween = gsap.to(openProxy, {
+            t: 1,
+            duration: BOOK_OPEN_DURATION,
+            ease: "power3.out",
+            onUpdate: () => {
+              sim.openProgress = openProxy.t;
+              if (Math.abs(openProxy.t - sim.lastReportedOpen) > 0.004) {
+                sim.lastReportedOpen = openProxy.t;
+                onOpennessChange(openProxy.t);
+              }
+            },
+            onComplete: () => {
+              sim.openProgress = 1;
+              sim.bookSettled = true;
+              if (sim.lastReportedOpen !== 1) {
+                sim.lastReportedOpen = 1;
+                onOpennessChange(1);
+              }
+              if (groupRef.current) {
+                groupRef.current.position.set(
+                  BOOK_POSITION[0],
+                  BOOK_POSITION[1],
+                  BOOK_POSITION[2],
+                );
+                groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
+              }
+              checkAllSettled();
+            },
+          });
+        });
+      };
+      bookBody.addEventListener("collide", handleCollide);
+
+      const tl = gsap.timeline();
+      sim.tl = tl;
+      tl.call(
+        () => {
+          sim.dropped = true;
+          bookBody.type = CANNON.Body.DYNAMIC;
+          bookBody.mass = 1.6;
+          bookBody.updateMassProperties();
+          bookBody.wakeUp();
+        },
+        null,
+        BOOK_DROP_DELAY,
+      );
+      tl.to(
+        camProxy,
+        {
+          t: 1,
+          duration: CAMERA_FOLLOW_DURATION,
+          ease: "power2.in",
+          onStart: () => {
+            camStartPos.copy(camera.position);
+          },
+          onUpdate: () => {
+            camera.position.lerpVectors(
+              camStartPos,
+              CAMERA_CLOSE_VECTOR,
+              camProxy.t,
+            );
+            if (controls) {
+              controls.target.copy(CAMERA_TARGET_VECTOR);
+              controls.update();
+            } else {
+              camera.lookAt(CAMERA_TARGET_VECTOR);
+            }
+          },
+          onComplete: () => {
+            setCameraPose(
+              camera,
+              controls,
+              CAMERA_CLOSE_VECTOR,
+              CAMERA_TARGET_VECTOR,
+            );
+            sim.cameraSettled = true;
+            checkAllSettled();
+          },
+        },
+        BOOK_DROP_DELAY + CAMERA_FOLLOW_STAGGER,
+      );
+
+      return () => {
+        bookBody.removeEventListener("collide", handleCollide);
+        simRef.current = null;
+      };
+    },
+    { dependencies: [replayKey], revertOnUpdate: true },
+  );
+
+  useEffect(() => {
+    if (manualOpenKey === 0) return;
+    const sim = simRef.current;
+    if (!sim) return;
+    sim.openTween?.kill();
+    sim.bookSettled = true;
+    if (groupRef.current) {
+      groupRef.current.position.set(
+        BOOK_POSITION[0],
+        BOOK_POSITION[1],
+        BOOK_POSITION[2],
+      );
+      groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
+    }
+  }, [groupRef, manualOpenKey]);
+
+  useFrame((_, delta) => {
+    const sim = simRef.current;
+    const group = groupRef.current;
+    if (!sim || !group || !sim.dropped || sim.bookSettled) return;
+
+    const dt = Math.min(delta, 0.05);
+    sim.world.step(1 / 60, dt, 3);
+
+    if (sim.impacted) {
+      sim.bookBody.position.x = THREE.MathUtils.lerp(
+        sim.bookBody.position.x,
+        BOOK_POSITION[0],
+        Math.min(1, dt * 10),
+      );
+      sim.bookBody.position.z = THREE.MathUtils.lerp(
+        sim.bookBody.position.z,
+        BOOK_POSITION[2],
+        Math.min(1, dt * 10),
+      );
+    }
+
+    const settleWeight = THREE.MathUtils.smoothstep(
+      sim.openProgress,
+      0.25,
+      0.75,
+    );
+    const bq = sim.bookBody.quaternion;
+    const bodyQuat = tempBodyQuatRef.current.set(bq.x, bq.y, bq.z, bq.w);
+    const tiltQuat = tempTiltQuatRef.current
+      .copy(bodyQuat)
+      .multiply(BOOK_YAW_INV_QUAT)
+      .slerp(identityQuatRef.current, settleWeight);
+
+    const bp = sim.bookBody.position;
+    group.position.set(
+      THREE.MathUtils.lerp(bp.x, BOOK_POSITION[0], settleWeight),
+      THREE.MathUtils.lerp(
+        Math.max(bp.y, BOOK_POSITION[1]),
+        BOOK_POSITION[1],
+        settleWeight,
+      ),
+      THREE.MathUtils.lerp(bp.z, BOOK_POSITION[2], settleWeight),
+    );
+    group.quaternion.copy(tiltQuat).multiply(BOOK_BASE_QUAT);
+  });
+};

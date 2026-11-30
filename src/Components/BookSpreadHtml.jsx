@@ -108,8 +108,8 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
   if (side === "left") {
     return (
       <article
-        style={{ width: sharedStyle.width, height: sharedStyle.height }}
-        className="left-page-container"
+        style={sharedStyle}
+        className="left-page-container book-spread-fade-in"
       >
         <header className="annotation-wrapper">
           <LineDivider strokeColor={"stroke-gray"} />
@@ -138,7 +138,10 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
   }
 
   return (
-    <div className="flex justify-between gap-4 relative" style={sharedStyle}>
+    <div
+      className="flex justify-between gap-4 relative book-spread-fade-in"
+      style={sharedStyle}
+    >
       {VOTE_COLUMNS.map(
         ({ key, strokeClass, bgClass, textClass, borderClass, label }) => {
           const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
