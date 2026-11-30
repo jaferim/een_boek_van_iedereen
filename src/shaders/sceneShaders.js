@@ -4,9 +4,9 @@ import {
   COVER_OUTLINE_BASE,
   DEFAULT_PENCIL_COLOR,
   DEFAULT_WORLD_SCALE,
+  FLOOR_PENCIL_CENTER_XZ,
   OUTLINE_COLOR,
   PAGE_WIDTH,
-  SPOT_CENTER_XZ,
 } from "../utils/sceneConstants";
 
 export const FLOOR_SHADER_Y = 0.0075;
@@ -19,8 +19,8 @@ const PAPER_CUTOUT_NORMAL_SCALE = 1.4;
 const DEFAULT_OBJ_ORIGIN = new THREE.Vector3();
 const DEFAULT_OBJ_ROT = new THREE.Matrix3();
 
-export const createWavyFogUniforms = () => ({
-  uFogCenterXZ: { value: SPOT_CENTER_XZ },
+export const createFloorPencilUniforms = () => ({
+  uPencilCenterXZ: { value: FLOOR_PENCIL_CENTER_XZ },
   uRibbonColor: { value: new THREE.Color(DEFAULT_PENCIL_COLOR) },
   uPatternWorldHeight: { value: PATTERN_WORLD_HEIGHT },
   uClearRadius: { value: 1.98 },
@@ -29,29 +29,29 @@ export const createWavyFogUniforms = () => ({
   uRibbonOpacity: { value: 1 },
 });
 
-export const updateWavyFogUniforms = (
-  fogUniforms,
+export const updateFloorPencilUniforms = (
+  pencilUniforms,
   { clearRadius, ribbonScale, ribbonWidth, ribbonOpacity, ribbonColor },
 ) => {
-  if (!fogUniforms) return;
-  fogUniforms.uClearRadius.value = clearRadius;
-  fogUniforms.uRibbonScale.value = ribbonScale;
-  fogUniforms.uRibbonWidth.value = ribbonWidth;
-  fogUniforms.uRibbonOpacity.value = ribbonOpacity;
-  fogUniforms.uRibbonColor.value.set(ribbonColor);
+  if (!pencilUniforms) return;
+  pencilUniforms.uClearRadius.value = clearRadius;
+  pencilUniforms.uRibbonScale.value = ribbonScale;
+  pencilUniforms.uRibbonWidth.value = ribbonWidth;
+  pencilUniforms.uRibbonOpacity.value = ribbonOpacity;
+  pencilUniforms.uRibbonColor.value.set(ribbonColor);
 };
 
-const WAVY_FOG_FRAGMENT_PARS = /* glsl */ `
-uniform vec2 uFogCenterXZ;
+const FLOOR_PENCIL_FRAGMENT_PARS = /* glsl */ `
+uniform vec2 uPencilCenterXZ;
 uniform vec3 uRibbonColor;
 uniform float uPatternWorldHeight;
 uniform float uClearRadius;
 uniform float uRibbonScale;
 uniform float uRibbonWidth;
 uniform float uRibbonOpacity;
-varying vec3 vWavyWorldPos;
+varying vec3 vPencilWorldPos;
 
-vec3 permute_fog(vec3 x) {
+vec3 permutePencil(vec3 x) {
   return mod(((x * 34.0) + 1.0) * x, 289.0);
 }
 
@@ -72,8 +72,8 @@ vec3 snoise2DGrad(vec2 v) {
   x12.xy -= i1;
 
   i = mod(i, 289.0);
-  vec3 p = permute_fog(
-    permute_fog(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0)
+  vec3 p = permutePencil(
+    permutePencil(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0)
   );
 
   vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
@@ -104,8 +104,8 @@ vec3 snoise2DGrad(vec2 v) {
   return vec3(val, grad);
 }
 
-float evalFogCoverage(vec2 xz) {
-  float r = length(xz - uFogCenterXZ);
+float evalPencilOuterMask(vec2 xz) {
+  float r = length(xz - uPencilCenterXZ);
   float edgeWave = 0.14 * snoise2DGrad(xz * 1.15 + vec2(4.2, 1.9)).x;
   float waveWeight = smoothstep(uClearRadius * 0.8, uClearRadius + 0.35, r);
   return smoothstep(
@@ -115,7 +115,7 @@ float evalFogCoverage(vec2 xz) {
   );
 }
 
-float dot2_fog(vec2 v) {
+float dot2Pencil(vec2 v) {
   return dot(v, v);
 }
 
@@ -149,7 +149,7 @@ float sdBezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
     vec2 x = (vec2(h, -h) - q) / 2.0;
     vec2 uv = sign(x) * pow(abs(x), vec2(1.0 / 3.0));
     float t = clamp(uv.x + uv.y - kx, 0.0, 1.0);
-    res = dot2_fog(d + (c + b * t) * t);
+    res = dot2Pencil(d + (c + b * t) * t);
   } else {
     float z = sqrt(-p);
     float v = acos(clamp(q / (p * z * 2.0), -1.0, 1.0)) / 3.0;
@@ -157,8 +157,8 @@ float sdBezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
     float n = sin(v) * 1.732050808;
     vec3 t = clamp(vec3(m + m, -n - m, n - m) * z - kx, 0.0, 1.0);
     res = min(
-      dot2_fog(d + (c + b * t.x) * t.x),
-      dot2_fog(d + (c + b * t.y) * t.y)
+      dot2Pencil(d + (c + b * t.x) * t.x),
+      dot2Pencil(d + (c + b * t.y) * t.y)
     );
   }
   return sqrt(res);
@@ -498,7 +498,7 @@ float evalPencilStroke(
 
 float evalFloorPencilMask(vec2 xz) {
   float scaleDiv = max(uRibbonScale, 0.2);
-  vec2 rel = xz - uFogCenterXZ;
+  vec2 rel = xz - uPencilCenterXZ;
   vec2 p = vec2(rel.x, -rel.y) / (max(uPatternWorldHeight, 0.5) * scaleDiv);
 
   // Subtle hand-drawn paper tremor across all strokes
@@ -533,20 +533,20 @@ float evalFloorPencilMask(vec2 xz) {
   m = max(m, evalPencilStroke(sdCurve12(qp), qp, vec2(22.1, 11.8), pxSize, strokeWidth));
   m = max(m, evalPencilStroke(sdCurve13(qp), qp, vec2(12.7, 25.6), pxSize, strokeWidth));
 
-  float fogMask = evalFogCoverage(xz);
+  float outerMask = evalPencilOuterMask(xz);
   float outerFade = smoothstep(12.5, 9.0, length(rel));
-  return m * fogMask * outerFade * uRibbonOpacity;
+  return m * outerMask * outerFade * uRibbonOpacity;
 }
 `;
 
-const bindWavyFogUniforms = (shader, fogUniforms) => {
-  shader.uniforms.uFogCenterXZ = fogUniforms.uFogCenterXZ;
-  shader.uniforms.uRibbonColor = fogUniforms.uRibbonColor;
-  shader.uniforms.uPatternWorldHeight = fogUniforms.uPatternWorldHeight;
-  shader.uniforms.uClearRadius = fogUniforms.uClearRadius;
-  shader.uniforms.uRibbonScale = fogUniforms.uRibbonScale;
-  shader.uniforms.uRibbonWidth = fogUniforms.uRibbonWidth;
-  shader.uniforms.uRibbonOpacity = fogUniforms.uRibbonOpacity;
+const bindFloorPencilUniforms = (shader, pencilUniforms) => {
+  shader.uniforms.uPencilCenterXZ = pencilUniforms.uPencilCenterXZ;
+  shader.uniforms.uRibbonColor = pencilUniforms.uRibbonColor;
+  shader.uniforms.uPatternWorldHeight = pencilUniforms.uPatternWorldHeight;
+  shader.uniforms.uClearRadius = pencilUniforms.uClearRadius;
+  shader.uniforms.uRibbonScale = pencilUniforms.uRibbonScale;
+  shader.uniforms.uRibbonWidth = pencilUniforms.uRibbonWidth;
+  shader.uniforms.uRibbonOpacity = pencilUniforms.uRibbonOpacity;
 };
 
 export const createSceneSurfaceMaterial = (
@@ -678,7 +678,7 @@ export const updateSceneSurfaceColors = (surfaceEntries, objectColors) => {
   }
 };
 
-export const createFloorShaderMaterial = (fogUniforms) => {
+export const createFloorPencilMaterial = (pencilUniforms) => {
   const material = new THREE.MeshBasicMaterial({
     color: "#ffffff",
     transparent: true,
@@ -689,30 +689,30 @@ export const createFloorShaderMaterial = (fogUniforms) => {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  material.customProgramCacheKey = () => "floor-pencil-shader-v3";
+  material.customProgramCacheKey = () => "floor-pencil-shader-v4";
   material.onBeforeCompile = (shader) => {
-    bindWavyFogUniforms(shader, fogUniforms);
+    bindFloorPencilUniforms(shader, pencilUniforms);
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
         `#include <common>
-        varying vec3 vWavyWorldPos;`,
+        varying vec3 vPencilWorldPos;`,
       )
       .replace(
         "#include <project_vertex>",
-        `vec4 wavyWorldPos = modelMatrix * vec4(transformed, 1.0);
-        vWavyWorldPos = wavyWorldPos.xyz;
+        `vec4 pencilWorldPos = modelMatrix * vec4(transformed, 1.0);
+        vPencilWorldPos = pencilWorldPos.xyz;
         #include <project_vertex>`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
-        ${WAVY_FOG_FRAGMENT_PARS}`,
+        ${FLOOR_PENCIL_FRAGMENT_PARS}`,
       )
       .replace(
         "#include <fog_fragment>",
-        `float alpha = evalFloorPencilMask(vWavyWorldPos.xz);
+        `float alpha = evalFloorPencilMask(vPencilWorldPos.xz);
         if (alpha <= 0.002) discard;
         vec3 pencilSrgb = linearToOutputTexel(vec4(uRibbonColor, 1.0)).rgb;
         gl_FragColor = vec4(pencilSrgb, alpha);

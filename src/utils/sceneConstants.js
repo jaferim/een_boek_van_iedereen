@@ -9,7 +9,8 @@ export const SPINE_WIDTH = 0.1;
 export const HINGE_RADIUS = 0.012;
 export const COVER_BEVEL = 0.006;
 export const COVER_OVERHANG = 0.02;
-export const COVER_TOTAL_WIDTH = PAGE_WIDTH * 2 + SPINE_WIDTH + COVER_OVERHANG * 2;
+export const COVER_TOTAL_WIDTH =
+  PAGE_WIDTH * 2 + SPINE_WIDTH + COVER_OVERHANG * 2;
 
 export const PAPER_TEXTURE_PATHS = {
   map: "/textures/Paper001_4K-JPG/Paper001_4K_Color.jpg",
@@ -58,7 +59,7 @@ export const SCENE_OBJECT_COLORS = {
 export const BOOK_TABLE_SCALE = 0.25;
 export const TABLE_CENTER_XZ = [-0.1944, -0.2101];
 export const TABLE_TOP_Y = 0.3849;
-export const SPOT_CENTER_XZ = new THREE.Vector2(
+export const FLOOR_PENCIL_CENTER_XZ = new THREE.Vector2(
   TABLE_CENTER_XZ[0],
   TABLE_CENTER_XZ[1],
 );
@@ -71,22 +72,28 @@ export const BOOK_POSITION = [
   TABLE_CENTER_XZ[1],
 ];
 export const BOOK_ROTATION_Z = 30;
-export const CAMERA_OVERHEAD_HEIGHT = 2.05;
+export const CAMERA_OVERHEAD_HEIGHT = 4;
 export const CAMERA_OVERHEAD_TILT = 0.03;
-export const CAMERA_TARGET = [TABLE_CENTER_XZ[0], TABLE_TOP_Y, TABLE_CENTER_XZ[1]];
+export const CAMERA_TARGET = [
+  TABLE_CENTER_XZ[0],
+  TABLE_TOP_Y,
+  TABLE_CENTER_XZ[1],
+];
 export const DEFAULT_CAMERA_POSITION = [
   TABLE_CENTER_XZ[0] + Math.sin(BOOK_ROTATION_Z) * CAMERA_OVERHEAD_TILT,
   TABLE_TOP_Y + CAMERA_OVERHEAD_HEIGHT,
   TABLE_CENTER_XZ[1] + Math.cos(BOOK_ROTATION_Z) * CAMERA_OVERHEAD_TILT,
 ];
-export const CAMERA_CLOSE_HEIGHT = 0.36;
+export const CAMERA_CLOSE_HEIGHT = 0.42;
 export const CAMERA_CLOSE_TILT = 0.025;
 export const CAMERA_CLOSE_VECTOR = new THREE.Vector3(
   TABLE_CENTER_XZ[0] + Math.sin(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,
   TABLE_TOP_Y + CAMERA_CLOSE_HEIGHT,
   TABLE_CENTER_XZ[1] + Math.cos(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,
 );
-export const CAMERA_OVERHEAD_VECTOR = new THREE.Vector3(...DEFAULT_CAMERA_POSITION);
+export const CAMERA_OVERHEAD_VECTOR = new THREE.Vector3(
+  ...DEFAULT_CAMERA_POSITION,
+);
 export const CAMERA_TARGET_VECTOR = new THREE.Vector3(...CAMERA_TARGET);
 
 export const DEFAULT_WORLD_SCALE = new THREE.Vector3(1, 1, 1);

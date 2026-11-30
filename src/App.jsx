@@ -23,13 +23,13 @@ import { useCrowdWebcam } from "./hooks/useCrowdWebcam";
 import { useBookDropPhysics } from "./physics/bookPhysics";
 import {
   FLOOR_SHADER_Y,
-  createFloorShaderMaterial,
+  createFloorPencilMaterial,
+  createFloorPencilUniforms,
   createSceneSurfaceMaterial,
   createSketchOutlineMaterial,
-  createWavyFogUniforms,
+  updateFloorPencilUniforms,
   updateSceneSurfaceColors,
   updateSketchOutlineMaterial,
-  updateWavyFogUniforms,
 } from "./shaders/sceneShaders";
 import useStoryStore from "./store/useStoryStore";
 import {
@@ -543,14 +543,14 @@ const BookSceneEnvironment = ({
     surfaceEntries,
     outlineEntries,
     flatOutlineGeometries,
-    floorShaderMaterial,
-    fogUniforms,
+    floorPencilMaterial,
+    floorPencilUniforms,
   } = useMemo(() => {
     const cloned = scene.clone(true);
     cloned.updateMatrixWorld(true);
 
-    const sharedFogUniforms = createWavyFogUniforms();
-    const floorMat = createFloorShaderMaterial(sharedFogUniforms);
+    const sharedPencilUniforms = createFloorPencilUniforms();
+    const floorMat = createFloorPencilMaterial(sharedPencilUniforms);
 
     const meshes = [];
     cloned.traverse((obj) => {
@@ -676,14 +676,14 @@ const BookSceneEnvironment = ({
       surfaceEntries: surfaces,
       outlineEntries: entries,
       flatOutlineGeometries: extraGeometries,
-      floorShaderMaterial: floorMat,
-      fogUniforms: sharedFogUniforms,
+      floorPencilMaterial: floorMat,
+      floorPencilUniforms: sharedPencilUniforms,
     };
   }, [scene, paperTextures]);
 
   useEffect(() => {
     return () => {
-      floorShaderMaterial.dispose();
+      floorPencilMaterial.dispose();
       for (const extraGeo of flatOutlineGeometries) {
         extraGeo.dispose();
       }
@@ -698,7 +698,7 @@ const BookSceneEnvironment = ({
     surfaceEntries,
     outlineEntries,
     flatOutlineGeometries,
-    floorShaderMaterial,
+    floorPencilMaterial,
   ]);
 
   useEffect(() => {
@@ -721,7 +721,7 @@ const BookSceneEnvironment = ({
   ]);
 
   useEffect(() => {
-    updateWavyFogUniforms(fogUniforms, {
+    updateFloorPencilUniforms(floorPencilUniforms, {
       clearRadius,
       ribbonScale,
       ribbonWidth,
@@ -729,7 +729,7 @@ const BookSceneEnvironment = ({
       ribbonColor,
     });
   }, [
-    fogUniforms,
+    floorPencilUniforms,
     clearRadius,
     ribbonScale,
     ribbonWidth,
@@ -758,7 +758,7 @@ const BookSceneEnvironment = ({
       <mesh
         position={[TABLE_CENTER_XZ[0], FLOOR_SHADER_Y, TABLE_CENTER_XZ[1]]}
         rotation={[-Math.PI / 2, 0, 0]}
-        material={floorShaderMaterial}
+        material={floorPencilMaterial}
         raycast={noopRaycast}
       >
         <planeGeometry args={[26, 26, 1, 1]} />

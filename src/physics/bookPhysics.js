@@ -9,6 +9,7 @@ import {
   BOOK_ROTATION_Z,
   BOOK_TABLE_SCALE,
   CAMERA_CLOSE_VECTOR,
+  CAMERA_OVERHEAD_HEIGHT,
   CAMERA_OVERHEAD_VECTOR,
   CAMERA_TARGET_VECTOR,
   COVER_DEPTH,
@@ -22,9 +23,9 @@ import {
 } from "../utils/sceneConstants";
 
 const CAMERA_FOLLOW_STAGGER = 0.22;
-const CAMERA_FOLLOW_DURATION = 1.65;
+const CAMERA_FOLLOW_DURATION = 2.05;
 const BOOK_DROP_DELAY = 2;
-const BOOK_DROP_HEIGHT = 2.4;
+const BOOK_DROP_HEIGHT = CAMERA_OVERHEAD_HEIGHT + 0.35;
 const BOOK_OPEN_DURATION = 1.05;
 
 const BOOK_CLOSED_HALF_EXTENTS = new CANNON.Vec3(
@@ -163,7 +164,13 @@ export const useBookDropPhysics = ({
         }
       };
 
-      const camStartPos = CAMERA_OVERHEAD_VECTOR.clone();
+      const camStartOffset = new THREE.Vector3();
+      const camCloseOffset = CAMERA_CLOSE_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
+      const camStartDir = new THREE.Vector3();
+      const camCloseDir = camCloseOffset.clone().normalize();
+      const camCurrDir = new THREE.Vector3();
+      const camCloseDist = camCloseOffset.length();
+      let camStartDist = CAMERA_OVERHEAD_VECTOR.distanceTo(CAMERA_TARGET_VECTOR);
       const camProxy = { t: 0 };
       const openProxy = { t: 0 };
 
@@ -222,16 +229,23 @@ export const useBookDropPhysics = ({
         {
           t: 1,
           duration: CAMERA_FOLLOW_DURATION,
-          ease: "power2.in",
+          ease: "power3.inOut",
           onStart: () => {
-            camStartPos.copy(camera.position);
+            camStartOffset.copy(camera.position).sub(CAMERA_TARGET_VECTOR);
+            camStartDist = Math.max(0.05, camStartOffset.length());
+            camStartDir.copy(camStartOffset).divideScalar(camStartDist);
           },
           onUpdate: () => {
-            camera.position.lerpVectors(
-              camStartPos,
-              CAMERA_CLOSE_VECTOR,
-              camProxy.t,
-            );
+            // Exponential distance interpolation keeps screen-space magnification silky smooth near the book
+            const dist =
+              camStartDist * Math.pow(camCloseDist / camStartDist, camProxy.t);
+            camCurrDir
+              .copy(camStartDir)
+              .lerp(camCloseDir, camProxy.t)
+              .normalize();
+            camera.position
+              .copy(CAMERA_TARGET_VECTOR)
+              .addScaledVector(camCurrDir, dist);
             if (controls) {
               controls.target.copy(CAMERA_TARGET_VECTOR);
               controls.update();
