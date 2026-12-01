@@ -100,3 +100,4 @@ export const DEFAULT_WORLD_SCALE = new THREE.Vector3(1, 1, 1);
 export const PAGE_BONE1_POS = 0.25 * PAGE_WIDTH;
 export const PAGE_BONE2_POS = 0.65 * PAGE_WIDTH;
 export const MAX_TEXTURE_ANISOTROPY = 8;
+export const BEGINNING_SCENE_LINGER = 4;

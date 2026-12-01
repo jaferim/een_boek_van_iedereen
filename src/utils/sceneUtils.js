@@ -444,11 +444,44 @@ const FURNITURE_AND_PLANT_ORDER = [
   "geometry_0",
 ];
 
+const resetMoonToInitial = (moonTransition) => {
+  if (!moonTransition) return;
+  const { mesh, fillGeometry, holes } = moonTransition;
+  if (fillGeometry) {
+    mesh.geometry = fillGeometry;
+  }
+  for (const hole of holes) {
+    hole.holeMesh.visible = false;
+    hole.holeMesh.scale.set(0.001, 1, 0.001);
+    if (hole.strokeMesh) hole.strokeMesh.visible = true;
+    if (hole.strokeMaterial) hole.strokeMaterial.opacity = 1;
+  }
+};
+
+const finalizeMoonToCarpet = (moonTransition) => {
+  if (!moonTransition) return;
+  const { mesh, solidDiskGeometry, holes } = moonTransition;
+  if (solidDiskGeometry) {
+    mesh.geometry = solidDiskGeometry;
+  }
+  for (const hole of holes) {
+    hole.holeMesh.visible = false;
+    hole.holeMesh.scale.set(1.02, 1, 1.02);
+    if (hole.strokeMesh) hole.strokeMesh.visible = false;
+    if (hole.strokeMaterial) hole.strokeMaterial.opacity = 0;
+  }
+};
+
 /**
- * Builds the GSAP intro timeline scaling furniture/plants in before the book drops,
- * then popping the table into place as the falling book approaches it.
+ * Builds the GSAP intro timeline morphing the floor moon into the solid carpet,
+ * scaling furniture/plants in before the book drops, then popping the table into place.
  */
-export const createSceneIntroTimeline = (animEntries, floorPencilUniforms) => {
+export const createSceneIntroTimeline = (
+  animEntries,
+  floorPencilUniforms,
+  started = true,
+  moonTransition = null,
+) => {
   const tableEntry = animEntries.find((e) => e.objectName === "Circle");
   const propEntries = animEntries
     .filter((e) => e.objectName !== "Circle")
@@ -463,15 +496,73 @@ export const createSceneIntroTimeline = (animEntries, floorPencilUniforms) => {
     entry.mesh.scale.set(0, 0, 0);
   }
 
-  const tl = gsap.timeline();
-
   if (floorPencilUniforms?.uDrawProgress) {
     floorPencilUniforms.uDrawProgress.value = 0;
+  }
+
+  resetMoonToInitial(moonTransition);
+
+  if (!started) {
+    return () => {};
+  }
+
+  const tl = gsap.timeline();
+
+  if (moonTransition) {
+    const holeCount = Math.max(1, moonTransition.holes.length);
+    const fillDuration = 1.0;
+    const strokeDuration = 0.75;
+    const moonTotalDuration = 1.85;
+    const staggerSpan = Math.max(0, moonTotalDuration - fillDuration);
+    const holeStagger = holeCount > 1 ? staggerSpan / (holeCount - 1) : 0;
+
+    moonTransition.holes.forEach((hole, idx) => {
+      const startAt = idx * holeStagger;
+      const holeProxy = { s: 0.001 };
+      tl.to(
+        holeProxy,
+        {
+          s: 1.02,
+          duration: fillDuration,
+          ease: "power2.out",
+          onStart: () => {
+            hole.holeMesh.visible = true;
+          },
+          onUpdate: () => {
+            hole.holeMesh.scale.set(holeProxy.s, 1, holeProxy.s);
+          },
+        },
+        startAt,
+      );
+      if (hole.strokeMaterial) {
+        tl.to(
+          hole.strokeMaterial,
+          {
+            opacity: 0,
+            duration: strokeDuration,
+            ease: "power2.out",
+            onComplete: () => {
+              if (hole.strokeMesh) hole.strokeMesh.visible = false;
+            },
+          },
+          startAt,
+        );
+      }
+    });
+
+    tl.call(
+      () => finalizeMoonToCarpet(moonTransition),
+      null,
+      moonTotalDuration,
+    );
+  }
+
+  if (floorPencilUniforms?.uDrawProgress) {
     tl.to(
       floorPencilUniforms.uDrawProgress,
       {
         value: 1,
-        duration: 10,
+        duration: 15,
         ease: "power3.out",
       },
       0,
@@ -484,7 +575,7 @@ export const createSceneIntroTimeline = (animEntries, floorPencilUniforms) => {
       proxy,
       {
         s: 1,
-        duration: 0.55,
+        duration: 0.85,
         ease: "back.out(1.7)",
         onStart: () => {
           entry.mesh.visible = true;
@@ -498,7 +589,7 @@ export const createSceneIntroTimeline = (animEntries, floorPencilUniforms) => {
           entry.mesh.scale.copy(entry.baseScale);
         },
       },
-      2 + idx * 0.14,
+      1.75 + idx * 0.26,
     );
   });
 
@@ -508,7 +599,7 @@ export const createSceneIntroTimeline = (animEntries, floorPencilUniforms) => {
       tableProxy,
       {
         s: 1,
-        duration: 0.48,
+        duration: 0.75,
         ease: "back.out(1.4)",
         onStart: () => {
           tableEntry.mesh.visible = true;
@@ -522,12 +613,13 @@ export const createSceneIntroTimeline = (animEntries, floorPencilUniforms) => {
           tableEntry.mesh.scale.copy(tableEntry.baseScale);
         },
       },
-      2.45,
+      2.6,
     );
   }
 
   return () => {
     tl.kill();
+    finalizeMoonToCarpet(moonTransition);
     if (floorPencilUniforms?.uDrawProgress) {
       floorPencilUniforms.uDrawProgress.value = 1;
     }

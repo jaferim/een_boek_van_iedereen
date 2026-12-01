@@ -22,11 +22,11 @@ import {
   TABLE_TOP_Y,
 } from "../utils/sceneConstants";
 
-const CAMERA_FOLLOW_STAGGER = 0.22;
-const CAMERA_FOLLOW_DURATION = 2.05;
-const BOOK_DROP_DELAY = 2;
+const CAMERA_ZOOM_DELAY = 0.1;
+const CAMERA_FOLLOW_DURATION = 6.8;
+const BOOK_DROP_DELAY = 2.15;
 const BOOK_DROP_HEIGHT = CAMERA_OVERHEAD_HEIGHT + 0.35;
-const BOOK_OPEN_DURATION = 1.05;
+const BOOK_OPEN_DURATION = 1.65;
 
 const BOOK_CLOSED_HALF_EXTENTS = new CANNON.Vec3(
   (PAGE_WIDTH + COVER_OVERHANG + SPINE_WIDTH / 2) * BOOK_TABLE_SCALE * 0.5,
@@ -78,6 +78,7 @@ export const useBookDropPhysics = ({
   groupRef,
   replayKey,
   manualOpenKey,
+  started = true,
   onOpennessChange,
   onAnimComplete,
 }) => {
@@ -105,6 +106,11 @@ export const useBookDropPhysics = ({
         CAMERA_OVERHEAD_VECTOR,
         CAMERA_TARGET_VECTOR,
       );
+
+      if (!started) {
+        simRef.current = null;
+        return undefined;
+      }
 
       const world = new CANNON.World({
         gravity: new CANNON.Vec3(0, -9.81, 0),
@@ -264,7 +270,7 @@ export const useBookDropPhysics = ({
             checkAllSettled();
           },
         },
-        BOOK_DROP_DELAY + CAMERA_FOLLOW_STAGGER,
+        CAMERA_ZOOM_DELAY,
       );
 
       return () => {
@@ -272,7 +278,7 @@ export const useBookDropPhysics = ({
         simRef.current = null;
       };
     },
-    { dependencies: [replayKey], revertOnUpdate: true },
+    { dependencies: [replayKey, started], revertOnUpdate: true },
   );
 
   useEffect(() => {

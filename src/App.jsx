@@ -6,7 +6,8 @@ import {
   useGLTF,
   useTexture,
 } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useThree } from "@react-three/fiber";
+import gsap from "gsap";
 import GUI from "lil-gui";
 import {
   Suspense,
@@ -20,6 +21,7 @@ import * as THREE from "three";
 import { BookSpreadHtml } from "./Components/BookSpreadHtml";
 import { CalibrationOverlay } from "./Components/CalibrationOverlay";
 import { CameraPreviewHud } from "./Components/CameraPreviewHud";
+import BeginningScene from "./Components/svgs/BeginningScene";
 import { useCrowdWebcam } from "./hooks/useCrowdWebcam";
 import { useBookDropPhysics } from "./physics/bookPhysics";
 import {
@@ -34,8 +36,12 @@ import {
 } from "./shaders/sceneShaders";
 import useStoryStore from "./store/useStoryStore";
 import {
+  BEGINNING_SCENE_LINGER,
+  BOOK_ROTATION_Z,
   BOOK_TABLE_SCALE,
+  CAMERA_OVERHEAD_VECTOR,
   CAMERA_TARGET,
+  CAMERA_TARGET_VECTOR,
   CARPET_SCALE,
   COVER_BEVEL,
   COVER_COLOR,
@@ -45,6 +51,7 @@ import {
   COVER_TOTAL_WIDTH,
   DEFAULT_CAMERA_POSITION,
   DEFAULT_PENCIL_COLOR,
+  FLOOR_COLOR,
   HINGE_RADIUS,
   OUTLINE_COLOR,
   PAGE_BONE1_POS,
@@ -63,6 +70,7 @@ import {
   TABLE_CENTER_XZ,
   TOTAL_PAGES,
 } from "./utils/sceneConstants";
+import { createMoonFloorGeometries } from "./utils/moonFloorGeometry";
 import {
   addMiteredOutlineNormals,
   configureCoverTextures,
@@ -528,6 +536,8 @@ const Book = ({
 
 const BookSceneEnvironment = ({
   replayKey = 0,
+  started = true,
+  bgColor = PAPER_SHEET_COLOR,
   outlineEnabled = true,
   outlineThickness = 1,
   sketchWobble = 0.75,
@@ -549,6 +559,8 @@ const BookSceneEnvironment = ({
     flatOutlineGeometries,
     floorPencilMaterial,
     floorPencilUniforms,
+    moonStrokeMaterials,
+    moonTransition,
   } = useMemo(() => {
     const cloned = scene.clone(true);
     cloned.updateMatrixWorld(true);
@@ -565,6 +577,8 @@ const BookSceneEnvironment = ({
     const entries = [];
     const animatedMeshes = [];
     const extraGeometries = [];
+    const moonStrokeMats = [];
+    let moonTransitionData = null;
     const worldScale = new THREE.Vector3();
     const worldPos = new THREE.Vector3();
     const worldQuat = new THREE.Quaternion();
@@ -582,8 +596,107 @@ const BookSceneEnvironment = ({
           mesh.receiveShadow = false;
           continue;
         }
+        const {
+          fillGeometry,
+          solidDiskGeometry,
+          outerStrokeGeometry,
+          holes,
+        } = createMoonFloorGeometries();
+        if (fillGeometry) {
+          extraGeometries.push(fillGeometry);
+          mesh.geometry = fillGeometry;
+        }
+        if (solidDiskGeometry) {
+          extraGeometries.push(solidDiskGeometry);
+        }
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+
+        mesh.getWorldPosition(worldPos);
+        mesh.position.set(TABLE_CENTER_XZ[0], worldPos.y, TABLE_CENTER_XZ[1]);
+        mesh.rotation.set(0, BOOK_ROTATION_Z, 0);
         mesh.scale.multiplyScalar(CARPET_SCALE);
         mesh.updateMatrixWorld(true);
+
+        mesh.getWorldPosition(worldPos);
+        mesh.getWorldQuaternion(worldQuat);
+        rotMat4.makeRotationFromQuaternion(worldQuat);
+        const objOrigin = worldPos.clone();
+        const objRot = new THREE.Matrix3().setFromMatrix4(rotMat4);
+
+        const moonFillMat = createSceneSurfaceMaterial(
+          THREE.FrontSide,
+          paperTextures,
+          SCENE_OBJECT_COLORS[objectName] ?? FLOOR_COLOR,
+          objOrigin,
+          objRot,
+        );
+        mesh.material = moonFillMat;
+        surfaces.push({ objectName, material: moonFillMat });
+
+        const holeTransitionEntries = holes.map((hole) => {
+          extraGeometries.push(hole.geometry);
+          const holeMesh = new THREE.Mesh(hole.geometry, moonFillMat);
+          holeMesh.position.set(...hole.position);
+          holeMesh.scale.set(0.001, 1, 0.001);
+          holeMesh.visible = false;
+          holeMesh.castShadow = false;
+          holeMesh.receiveShadow = true;
+          holeMesh.raycast = noopRaycast;
+          mesh.add(holeMesh);
+
+          let strokeMesh = null;
+          let strokeMaterial = null;
+          if (hole.strokeGeometry) {
+            extraGeometries.push(hole.strokeGeometry);
+            strokeMaterial = new THREE.MeshBasicMaterial({
+              color: PAPER_SHEET_COLOR,
+              transparent: true,
+              opacity: 1,
+              side: THREE.DoubleSide,
+              toneMapped: false,
+              fog: false,
+              depthWrite: false,
+            });
+            moonStrokeMats.push(strokeMaterial);
+            strokeMesh = new THREE.Mesh(hole.strokeGeometry, strokeMaterial);
+            strokeMesh.position.y = 0.0005;
+            strokeMesh.castShadow = false;
+            strokeMesh.receiveShadow = false;
+            strokeMesh.raycast = noopRaycast;
+            mesh.add(strokeMesh);
+          }
+
+          return { holeMesh, strokeMesh, strokeMaterial };
+        });
+
+        if (outerStrokeGeometry) {
+          extraGeometries.push(outerStrokeGeometry);
+          const outerStrokeMaterial = new THREE.MeshBasicMaterial({
+            color: PAPER_SHEET_COLOR,
+            side: THREE.DoubleSide,
+            toneMapped: false,
+            fog: false,
+          });
+          moonStrokeMats.push(outerStrokeMaterial);
+          const outerStrokeMesh = new THREE.Mesh(
+            outerStrokeGeometry,
+            outerStrokeMaterial,
+          );
+          outerStrokeMesh.position.y = 0.0005;
+          outerStrokeMesh.castShadow = false;
+          outerStrokeMesh.receiveShadow = false;
+          outerStrokeMesh.raycast = noopRaycast;
+          mesh.add(outerStrokeMesh);
+        }
+
+        moonTransitionData = {
+          mesh,
+          fillGeometry,
+          solidDiskGeometry,
+          holes: holeTransitionEntries,
+        };
+        continue;
       }
 
       mesh.castShadow = objectName !== "Circle.001";
@@ -691,17 +804,37 @@ const BookSceneEnvironment = ({
       flatOutlineGeometries: extraGeometries,
       floorPencilMaterial: floorMat,
       floorPencilUniforms: sharedPencilUniforms,
+      moonStrokeMaterials: moonStrokeMats,
+      moonTransition: moonTransitionData,
     };
   }, [scene, paperTextures]);
 
-  useGSAP(() => createSceneIntroTimeline(animEntries, floorPencilUniforms), {
-    dependencies: [animEntries, floorPencilUniforms, replayKey],
-    revertOnUpdate: true,
-  });
+  useGSAP(
+    () =>
+      createSceneIntroTimeline(
+        animEntries,
+        floorPencilUniforms,
+        started,
+        moonTransition,
+      ),
+    {
+      dependencies: [
+        animEntries,
+        floorPencilUniforms,
+        replayKey,
+        started,
+        moonTransition,
+      ],
+      revertOnUpdate: true,
+    },
+  );
 
   useEffect(() => {
     return () => {
       floorPencilMaterial.dispose();
+      for (const strokeMat of moonStrokeMaterials) {
+        strokeMat.dispose();
+      }
       for (const extraGeo of flatOutlineGeometries) {
         extraGeo.dispose();
       }
@@ -717,7 +850,14 @@ const BookSceneEnvironment = ({
     outlineEntries,
     flatOutlineGeometries,
     floorPencilMaterial,
+    moonStrokeMaterials,
   ]);
+
+  useEffect(() => {
+    for (const strokeMat of moonStrokeMaterials) {
+      strokeMat.color.set(bgColor);
+    }
+  }, [moonStrokeMaterials, bgColor]);
 
   useEffect(() => {
     updateSceneSurfaceColors(surfaceEntries, SCENE_OBJECT_COLORS);
@@ -790,6 +930,7 @@ useGLTF.preload("/book_scene.glb");
 const AnimatedDroppingBook = ({
   replayKey,
   manualOpenKey,
+  started = true,
   openness,
   showHtml,
   coverColor,
@@ -806,6 +947,7 @@ const AnimatedDroppingBook = ({
     groupRef,
     replayKey,
     manualOpenKey,
+    started,
     onOpennessChange,
     onAnimComplete,
   });
@@ -826,9 +968,68 @@ const AnimatedDroppingBook = ({
   );
 };
 
+const SVG_HTML_DISTANCE = 0.6;
+const SVG_HTML_DISTANCE_FACTOR = 10;
+
+/**
+ * Places BeginningScene as a transformed Drei Html layer along the overhead
+ * camera ray so it stays fixed in 3D world space and gets left behind outside/behind
+ * the camera frustum as the camera descends toward the falling book.
+ */
+const BeginningSceneHtml = () => {
+  const { camera, size } = useThree();
+
+  const { position, quaternion, scale } = useMemo(() => {
+    const dirToTarget = CAMERA_TARGET_VECTOR.clone()
+      .sub(CAMERA_OVERHEAD_VECTOR)
+      .normalize();
+    const pos = CAMERA_OVERHEAD_VECTOR.clone().addScaledVector(
+      dirToTarget,
+      SVG_HTML_DISTANCE,
+    );
+    const camZ = dirToTarget.clone().negate();
+    const camX = new THREE.Vector3(0, 1, 0).cross(camZ).normalize();
+    const camY = new THREE.Vector3().crossVectors(camZ, camX).normalize();
+    const quat = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(camX, camY, camZ),
+    );
+
+    const fovDeg = camera.fov || 75;
+    const frustumHeight =
+      2 * SVG_HTML_DISTANCE * Math.tan((fovDeg * Math.PI) / 360);
+    const htmlWorldRatio = SVG_HTML_DISTANCE_FACTOR / 400;
+    const s = frustumHeight / (Math.max(1, size.height) * htmlWorldRatio);
+
+    return {
+      position: [pos.x, pos.y, pos.z],
+      quaternion: [quat.x, quat.y, quat.z, quat.w],
+      scale: s,
+    };
+  }, [camera.fov, size.height]);
+
+  return (
+    <group position={position} quaternion={quaternion} scale={scale}>
+      <Html
+        transform
+        distanceFactor={SVG_HTML_DISTANCE_FACTOR}
+        zIndexRange={[10, 0]}
+        pointerEvents="none"
+        style={{
+          width: `${size.width}px`,
+          height: `${size.height}px`,
+          pointerEvents: "none",
+        }}
+      >
+        <BeginningScene width={size.width} height={size.height} />
+      </Html>
+    </group>
+  );
+};
+
 const App = () => {
   const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
   const [isHudOpen, setIsHudOpen] = useState(false);
+  const [showBeginningOverlay, setShowBeginningOverlay] = useState(true);
   const crowdWebcam = useCrowdWebcam({ isCalibrationOpen, isHudOpen });
   const crowdActionsRef = useRef({});
   const crowdTrackingCtrlRef = useRef(null);
@@ -865,6 +1066,7 @@ const App = () => {
   const [params, setParams] = useState({
     openness: 0,
     isAnimComplete: false,
+    isIntroStarted: false,
     coverColor: COVER_COLOR,
     outlineEnabled: true,
     outlineThickness: 0.6,
@@ -909,10 +1111,12 @@ const App = () => {
       replayAnim: () => {
         state.openness = 0;
         openCtrlRef.current?.updateDisplay();
+        setShowBeginningOverlay(true);
         setParams((prev) => ({
           ...prev,
           openness: 0,
           isAnimComplete: false,
+          isIntroStarted: false,
           replayKey: prev.replayKey + 1,
         }));
       },
@@ -936,14 +1140,16 @@ const App = () => {
     openCtrlRef.current = bookFolder
       .add(state, "openness", 0, 1, 0.01)
       .name("Open")
-      .onChange(() =>
+      .onChange(() => {
+        setShowBeginningOverlay(false);
         setParams((prev) => ({
           ...prev,
           openness: state.openness,
           isAnimComplete: state.openness >= 1,
+          isIntroStarted: true,
           manualOpenKey: prev.manualOpenKey + 1,
-        })),
-      );
+        }));
+      });
     bookFolder
       .addColor(state, "coverColor")
       .name("Cover Color")
@@ -1060,6 +1266,22 @@ const App = () => {
     };
   }, []);
 
+  useGSAP(
+    () => {
+      const tl = gsap.timeline();
+      tl.call(
+        () => {
+          setParams((prev) =>
+            prev.isIntroStarted ? prev : { ...prev, isIntroStarted: true },
+          );
+        },
+        null,
+        BEGINNING_SCENE_LINGER,
+      );
+    },
+    { dependencies: [params.replayKey], revertOnUpdate: true },
+  );
+
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
   const radialBlurLayers =
     params.radialBlurEnabled && params.radialBlurAmount > 0
@@ -1145,6 +1367,8 @@ const App = () => {
           />
           <BookSceneEnvironment
             replayKey={params.replayKey}
+            started={params.isIntroStarted}
+            bgColor={params.bgColor}
             outlineEnabled={params.outlineEnabled}
             outlineThickness={params.outlineThickness}
             sketchWobble={params.sketchWobble}
@@ -1153,8 +1377,9 @@ const App = () => {
           <AnimatedDroppingBook
             replayKey={params.replayKey}
             manualOpenKey={params.manualOpenKey}
+            started={params.isIntroStarted}
             openness={params.openness}
-            showHtml={params.isAnimComplete && params.openness >= 1}
+            showHtml={params.openness >= 1}
             coverColor={params.coverColor}
             outlineEnabled={params.outlineEnabled}
             outlineThickness={params.outlineThickness}
@@ -1163,6 +1388,9 @@ const App = () => {
             onOpennessChange={handleAnimOpenness}
             onAnimComplete={handleAnimComplete}
           />
+          {showBeginningOverlay && !params.isAnimComplete && (
+            <BeginningSceneHtml />
+          )}
         </Suspense>
       </Canvas>
       {radialBlurLayers.map((layer, index) => {
