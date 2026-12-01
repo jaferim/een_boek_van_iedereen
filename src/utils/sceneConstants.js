@@ -101,3 +101,17 @@ export const PAGE_BONE1_POS = 0.25 * PAGE_WIDTH;
 export const PAGE_BONE2_POS = 0.65 * PAGE_WIDTH;
 export const MAX_TEXTURE_ANISOTROPY = 4;
 export const BEGINNING_SCENE_LINGER = 4;
+export const SVG_HTML_DISTANCE = 0.6;
+
+export const DEFAULT_ENDING_VIDEO = "/mp4/blue_knight.mp4";
+export const CHARACTER_ENDING_VIDEOS = {
+  "een ridder": "/mp4/blue_knight.mp4",
+  "een draak": "/mp4/blue_knight.mp4",
+  "een heks": "/mp4/blue_knight.mp4",
+  "een piraat": "/mp4/blue_knight.mp4",
+  "een robot": "/mp4/blue_knight.mp4",
+  "een konijn": "/mp4/blue_knight.mp4",
+};
+
+export const getEndingVideoForCharacter = (characterSlotText) =>
+  CHARACTER_ENDING_VIDEOS[characterSlotText] ?? DEFAULT_ENDING_VIDEO;

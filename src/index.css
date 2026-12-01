@@ -229,3 +229,16 @@ body {
 .book-spread-fade-in {
   animation: book-spread-fade-in 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+@keyframes book-spread-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.book-spread-fade-out {
+  animation: book-spread-fade-out 450ms ease-out forwards;
+}

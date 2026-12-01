@@ -6,7 +6,7 @@ import {
   useGLTF,
   useTexture,
 } from "@react-three/drei";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Canvas, useThree } from "@react-three/fiber";
 import gsap from "gsap";
 import GUI from "lil-gui";
 import {
@@ -19,6 +19,7 @@ import {
   useState,
 } from "react";
 import * as THREE from "three";
+import { BookEndingSpread } from "./Components/BookEndingSpread";
 import { BookSpreadHtml } from "./Components/BookSpreadHtml";
 import { CalibrationOverlay } from "./Components/CalibrationOverlay";
 import { CameraPreviewHud } from "./Components/CameraPreviewHud";
@@ -36,6 +37,7 @@ import {
   updateSketchOutlineMaterial,
 } from "./shaders/sceneShaders";
 import useStoryStore from "./store/useStoryStore";
+import storyData from "./utils/data";
 import {
   BEGINNING_SCENE_LINGER,
   BOOK_ROTATION_Z,
@@ -60,7 +62,6 @@ import {
   PAGE_COLOR,
   PAGE_DEPTH,
   PAGE_HEIGHT,
-  PAGE_OUTLINE_BASE,
   PAGE_WIDTH,
   PAPER_SHEET_COLOR,
   PAPER_TEXTURE_PATHS,
@@ -68,8 +69,10 @@ import {
   SCENE_OUTLINE_BASE,
   SHOW_CARPET,
   SPINE_WIDTH,
+  SVG_HTML_DISTANCE,
   TABLE_CENTER_XZ,
   TOTAL_PAGES,
+  getEndingVideoForCharacter,
 } from "./utils/sceneConstants";
 import { createMoonFloorGeometries } from "./utils/moonFloorGeometry";
 import {
@@ -96,15 +99,13 @@ const Page = ({
   material,
   faceSide = null,
   castShadow = false,
-  outlineMaterial = null,
-  outlineEnabled = true,
   registerPage,
   pageIndex,
   children = null,
 }) => {
   const groupRef = useRef(null);
 
-  const { mesh, outlineMesh, skeleton } = useMemo(() => {
+  const { mesh, skeleton } = useMemo(() => {
     const bone0 = new THREE.Bone();
     const bone1 = new THREE.Bone();
     const bone2 = new THREE.Bone();
@@ -124,17 +125,8 @@ const Page = ({
     skinnedMesh.add(bone0);
     skinnedMesh.bind(skel);
 
-    const outline = outlineMaterial
-      ? createAttachedOutlineMesh(
-          geometry,
-          skel,
-          skinnedMesh.bindMatrix,
-          outlineMaterial,
-        )
-      : null;
-
-    return { mesh: skinnedMesh, outlineMesh: outline, skeleton: skel };
-  }, [geometry, material, castShadow, outlineMaterial]);
+    return { mesh: skinnedMesh, skeleton: skel };
+  }, [geometry, material, castShadow]);
 
   useEffect(() => {
     registerPage?.(pageIndex, {
@@ -150,9 +142,6 @@ const Page = ({
   return (
     <group ref={groupRef}>
       <primitive object={mesh} />
-      {outlineMesh && (
-        <primitive object={outlineMesh} visible={outlineEnabled} />
-      )}
 
       {faceSide && children && (
         <Html
@@ -359,10 +348,14 @@ const RENDER_LEAF_INDICES = Array.from(
 
 const Book = ({
   opennessRef,
+  registerApplyOpenness = null,
   pageBend = 0.25,
   coverColor = COVER_COLOR,
   replayKey = 0,
   showHtml = false,
+  endingStage = "idle",
+  endingVideoSrc = null,
+  onEndingComplete = null,
   outlineEnabled = true,
   outlineThickness = 1,
   sketchWobble = 0.75,
@@ -405,14 +398,6 @@ const Book = ({
     [paperTextures],
   );
 
-  const pageOutlineMaterial = useMemo(
-    () =>
-      createSketchOutlineMaterial({
-        thickness: PAGE_OUTLINE_BASE,
-      }),
-    [],
-  );
-
   useEffect(() => {
     return () => {
       pageGeometry.dispose();
@@ -424,21 +409,6 @@ const Book = ({
       pageMaterial.dispose();
     };
   }, [pageMaterial]);
-
-  useEffect(() => {
-    return () => {
-      pageOutlineMaterial.dispose();
-    };
-  }, [pageOutlineMaterial]);
-
-  useEffect(() => {
-    updateSketchOutlineMaterial(pageOutlineMaterial, {
-      color: outlineColor,
-      baseThickness: PAGE_OUTLINE_BASE,
-      thicknessScale: outlineThickness,
-      wobble: sketchWobble,
-    });
-  }, [pageOutlineMaterial, outlineColor, outlineThickness, sketchWobble]);
 
   useEffect(() => {
     lastAppliedOpennessRef.current = -1;
@@ -489,7 +459,7 @@ const Book = ({
         const zPos = openness * openZ;
 
         const fanRise = 0.02 + Math.pow(t, 1.2) * 0.85;
-        const readRise = isSpreadPage ? 0.06 : 0.015 + t * 0.09;
+        const readRise = isSpreadPage ? 0.06 : 0.01 + t * 0.04;
         const openRise = THREE.MathUtils.lerp(fanRise, readRise, readingWeight);
         const openRot = isRight ? -openRise : -Math.PI + openRise;
         const pageRotation = THREE.MathUtils.lerp(
@@ -500,8 +470,8 @@ const Book = ({
 
         const inwardBend = -sideSign * t * (pageBend * 1.4) * inwardWeight;
         const archFactor = isSpreadPage ? 0 : readingWeight;
-        const readBend1 = sideSign * (0.01 + t * 0.075) * archFactor;
-        const readBend2 = sideSign * (0.004 + t * 0.025) * archFactor;
+        const readBend1 = sideSign * (0.004 + t * 0.024) * archFactor;
+        const readBend2 = sideSign * (0.002 + t * 0.012) * archFactor;
         const bend1 = (inwardBend * 0.65 + readBend1) * openness;
         const bend2 = (inwardBend * 0.35 + readBend2) * openness;
 
@@ -516,17 +486,30 @@ const Book = ({
     [pageBend],
   );
 
-  useFrame(() => {
-    const currentOpenness = opennessRef?.current ?? 0;
-    if (currentOpenness === lastAppliedOpennessRef.current) return;
-    lastAppliedOpennessRef.current = currentOpenness;
-    applyOpennessPose(currentOpenness);
-  });
+  const applyOpennessIfChanged = useCallback(
+    (nextOpenness) => {
+      if (nextOpenness === lastAppliedOpennessRef.current) return;
+      lastAppliedOpennessRef.current = nextOpenness;
+      applyOpennessPose(nextOpenness);
+    },
+    [applyOpennessPose],
+  );
 
   useEffect(() => {
-    applyOpennessPose(opennessRef?.current ?? 0);
+    registerApplyOpenness?.(applyOpennessIfChanged);
+    lastAppliedOpennessRef.current = opennessRef?.current ?? 0;
+    applyOpennessPose(lastAppliedOpennessRef.current);
     invalidate();
-  }, [applyOpennessPose, invalidate, opennessRef]);
+    return () => {
+      registerApplyOpenness?.(null);
+    };
+  }, [
+    applyOpennessIfChanged,
+    applyOpennessPose,
+    invalidate,
+    opennessRef,
+    registerApplyOpenness,
+  ]);
 
   return (
     <group ref={rootGroupRef}>
@@ -547,7 +530,6 @@ const Book = ({
         const isSpreadPage = isRightSpread || isLeftSpread;
         const faceSide = isRightSpread ? "front" : isLeftSpread ? "back" : null;
         const isOuterPage = p === 0 || p === RENDER_LEAF_COUNT - 1;
-        const hasOutline = !isSpreadPage && (isOuterPage || p % 2 === 0);
 
         return (
           <Page
@@ -559,19 +541,26 @@ const Book = ({
             material={pageMaterial}
             faceSide={faceSide}
             castShadow={isOuterPage || isSpreadPage}
-            outlineMaterial={hasOutline ? pageOutlineMaterial : null}
-            outlineEnabled={outlineEnabled}
           >
-            {isSpreadPage && showHtml && (
+            {isSpreadPage && showHtml && endingStage !== "video" && (
               <BookSpreadHtml
                 side={isLeftSpread ? "left" : "right"}
                 opacity={1}
+                isFadingOut={endingStage === "fading"}
                 replayKey={replayKey}
               />
             )}
           </Page>
         );
       })}
+      {showHtml && endingStage !== "idle" && endingVideoSrc && (
+        <BookEndingSpread
+          key={`${replayKey}-${endingVideoSrc}`}
+          videoSrc={endingVideoSrc}
+          playing={endingStage === "video"}
+          onEnded={onEndingComplete}
+        />
+      )}
     </group>
   );
 };
@@ -974,6 +963,9 @@ const AnimatedDroppingBook = ({
   started = true,
   opennessRef,
   showHtml,
+  endingStage,
+  endingVideoSrc,
+  onEndingComplete,
   coverColor,
   outlineEnabled,
   outlineThickness,
@@ -981,18 +973,26 @@ const AnimatedDroppingBook = ({
   outlineColor,
   onOpennessUiSync,
   onBookOpenChange,
+  onBeginningLeftBehind,
   onAnimComplete,
 }) => {
   const groupRef = useRef(null);
+  const opennessApplyRef = useRef(null);
+
+  const registerApplyOpenness = useCallback((fn) => {
+    opennessApplyRef.current = fn;
+  }, []);
 
   useBookDropPhysics({
     groupRef,
     opennessRef,
+    opennessApplyRef,
     replayKey,
     manualOpenKey,
     started,
     onOpennessUiSync,
     onBookOpenChange,
+    onBeginningLeftBehind,
     onAnimComplete,
   });
 
@@ -1000,7 +1000,11 @@ const AnimatedDroppingBook = ({
     <group ref={groupRef} scale={BOOK_TABLE_SCALE}>
       <Book
         opennessRef={opennessRef}
+        registerApplyOpenness={registerApplyOpenness}
         showHtml={showHtml}
+        endingStage={endingStage}
+        endingVideoSrc={endingVideoSrc}
+        onEndingComplete={onEndingComplete}
         coverColor={coverColor}
         replayKey={replayKey}
         outlineEnabled={outlineEnabled}
@@ -1012,7 +1016,6 @@ const AnimatedDroppingBook = ({
   );
 };
 
-const SVG_HTML_DISTANCE = 0.6;
 const SVG_HTML_DISTANCE_FACTOR = 10;
 
 /**
@@ -1020,13 +1023,10 @@ const SVG_HTML_DISTANCE_FACTOR = 10;
  * camera ray so it stays fixed in 3D world space and gets left behind outside/behind
  * the camera frustum as the camera descends toward the falling book.
  */
-const BeginningSceneHtml = memo(({ onLeftBehind = null }) => {
+const BeginningSceneHtml = memo(() => {
   const { camera, size } = useThree();
-  const leftBehindRef = useRef(false);
-  const camForwardRef = useRef(new THREE.Vector3());
-  const toPlaneRef = useRef(new THREE.Vector3());
 
-  const { position, posVector, quaternion, scale } = useMemo(() => {
+  const { position, quaternion, scale } = useMemo(() => {
     const dirToTarget = CAMERA_TARGET_VECTOR.clone()
       .sub(CAMERA_OVERHEAD_VECTOR)
       .normalize();
@@ -1049,21 +1049,10 @@ const BeginningSceneHtml = memo(({ onLeftBehind = null }) => {
 
     return {
       position: [pos.x, pos.y, pos.z],
-      posVector: pos,
       quaternion: [quat.x, quat.y, quat.z, quat.w],
       scale: s,
     };
   }, [camera.fov, size.height]);
-
-  useFrame(() => {
-    if (leftBehindRef.current || !onLeftBehind) return;
-    camForwardRef.current.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    toPlaneRef.current.copy(posVector).sub(camera.position);
-    if (toPlaneRef.current.dot(camForwardRef.current) < -0.05) {
-      leftBehindRef.current = true;
-      onLeftBehind();
-    }
-  });
 
   return (
     <group position={position} quaternion={quaternion} scale={scale}>
@@ -1146,40 +1135,6 @@ const App = () => {
   const [isOrbitActive, setIsOrbitActive] = useState(false);
   const orbitEndTimerRef = useRef(null);
 
-  const handleOrbitStart = useCallback(() => {
-    if (orbitEndTimerRef.current) {
-      clearTimeout(orbitEndTimerRef.current);
-      orbitEndTimerRef.current = null;
-    }
-    setIsOrbitActive(true);
-  }, []);
-
-  const handleOrbitEnd = useCallback(() => {
-    if (orbitEndTimerRef.current) {
-      clearTimeout(orbitEndTimerRef.current);
-    }
-    orbitEndTimerRef.current = setTimeout(() => {
-      orbitEndTimerRef.current = null;
-      setIsOrbitActive(false);
-    }, 850);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (orbitEndTimerRef.current) {
-        clearTimeout(orbitEndTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleFloorPencilComplete = useCallback(() => {
-    setIsFloorPencilComplete(true);
-  }, []);
-
-  const handleBeginningLeftBehind = useCallback(() => {
-    setShowBeginningOverlay(false);
-  }, []);
-
   const [params, setParams] = useState({
     isAnimComplete: false,
     isIntroStarted: false,
@@ -1202,6 +1157,111 @@ const App = () => {
     radialBlurEnd: 100,
     orbitEnabled: true,
   });
+
+  const isStoryComplete = useStoryStore((state) =>
+    state.rowStates.every((status) => status === "filled-in"),
+  );
+  const selectedCharacterSlot = useStoryStore(
+    (state) =>
+      storyData[0]?.options?.[state.selectedOptions[0] ?? 0]?.slotText ?? "",
+  );
+  const endingVideoSrc = getEndingVideoForCharacter(selectedCharacterSlot);
+  const endingSessionKey =
+    isBookOpen && isStoryComplete ? `${params.replayKey}-ending` : null;
+  const [endingTimerState, setEndingTimerState] = useState({
+    key: null,
+    stage: "linger",
+  });
+
+  useGSAP(
+    () => {
+      if (!endingSessionKey) return undefined;
+      const tl = gsap.timeline();
+      tl.call(
+        () => setEndingTimerState({ key: endingSessionKey, stage: "fading" }),
+        null,
+        2.0,
+      );
+      tl.call(
+        () => setEndingTimerState({ key: endingSessionKey, stage: "video" }),
+        null,
+        2.5,
+      );
+      return undefined;
+    },
+    { dependencies: [endingSessionKey], revertOnUpdate: true },
+  );
+
+  const currentEndingStage = !endingSessionKey
+    ? "idle"
+    : endingTimerState.key === endingSessionKey
+      ? endingTimerState.stage
+      : "linger";
+
+  const isEndingPlaying = currentEndingStage === "video";
+
+  const triggerReplay = useCallback(({ resetStory = false } = {}) => {
+    if (resetStory) {
+      useStoryStore.getState().resetRows();
+    }
+    if (bookGuiStateRef.current) {
+      bookGuiStateRef.current.openness = 0;
+      openCtrlRef.current?.updateDisplay();
+    }
+    opennessRef.current = 0;
+    setIsBookOpen(false);
+    setIsFloorPencilComplete(false);
+    setShowBeginningOverlay(true);
+    setParams((prev) => ({
+      ...prev,
+      isAnimComplete: false,
+      isIntroStarted: false,
+      replayKey: prev.replayKey + 1,
+    }));
+  }, []);
+
+  const triggerReplayRef = useRef(triggerReplay);
+  useEffect(() => {
+    triggerReplayRef.current = triggerReplay;
+  }, [triggerReplay]);
+
+  const handleEndingComplete = useCallback(() => {
+    triggerReplay({ resetStory: true });
+  }, [triggerReplay]);
+
+  const handleOrbitStart = useCallback(() => {
+    if (orbitEndTimerRef.current) {
+      orbitEndTimerRef.current.kill();
+      orbitEndTimerRef.current = null;
+    }
+    setIsOrbitActive(true);
+  }, []);
+
+  const handleOrbitEnd = useCallback(() => {
+    if (orbitEndTimerRef.current) {
+      orbitEndTimerRef.current.kill();
+    }
+    orbitEndTimerRef.current = gsap.delayedCall(0.85, () => {
+      orbitEndTimerRef.current = null;
+      setIsOrbitActive(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (orbitEndTimerRef.current) {
+        orbitEndTimerRef.current.kill();
+      }
+    };
+  }, []);
+
+  const handleFloorPencilComplete = useCallback(() => {
+    setIsFloorPencilComplete(true);
+  }, []);
+
+  const handleBeginningLeftBehind = useCallback(() => {
+    setShowBeginningOverlay(false);
+  }, []);
 
   const handleOpennessUiSync = useCallback((nextOpenness) => {
     if (bookGuiStateRef.current) {
@@ -1228,18 +1288,10 @@ const App = () => {
       sketchWobble: 1.5,
       outlineColor: OUTLINE_COLOR,
       replayAnim: () => {
-        state.openness = 0;
-        opennessRef.current = 0;
-        openCtrlRef.current?.updateDisplay();
-        setIsBookOpen(false);
-        setIsFloorPencilComplete(false);
-        setShowBeginningOverlay(true);
-        setParams((prev) => ({
-          ...prev,
-          isAnimComplete: false,
-          isIntroStarted: false,
-          replayKey: prev.replayKey + 1,
-        }));
+        const storyDone = useStoryStore
+          .getState()
+          .rowStates.every((status) => status === "filled-in");
+        triggerReplayRef.current({ resetStory: storyDone });
       },
       envIntensity: 0.35,
       bgColor: PAPER_SHEET_COLOR,
@@ -1342,6 +1394,7 @@ const App = () => {
 
     const votingState = {
       resetStory: () => useStoryStore.getState().resetRows(),
+      voteNextRound: () => useStoryStore.getState().voteRandom(),
       cameraPreview: false,
       crowdTracking: false,
       openCalibration: () => crowdActionsRef.current.openCalibration(),
@@ -1349,6 +1402,7 @@ const App = () => {
     };
     votingGuiStateRef.current = votingState;
     const votingFolder = gui.addFolder("Voting");
+    votingFolder.add(votingState, "voteNextRound").name("Vote Random (Next)");
     votingFolder.add(votingState, "resetStory").name("Reset Story");
     hudToggleCtrlRef.current = votingFolder
       .add(votingState, "cameraPreview")
@@ -1407,7 +1461,8 @@ const App = () => {
   const isRenderingActive =
     (params.isIntroStarted &&
       (!params.isAnimComplete || !isFloorPencilComplete)) ||
-    isOrbitActive;
+    isOrbitActive ||
+    isEndingPlaying;
 
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
   const radialBlurLayers =
@@ -1522,6 +1577,9 @@ const App = () => {
             started={params.isIntroStarted}
             opennessRef={opennessRef}
             showHtml={isBookOpen}
+            endingStage={currentEndingStage}
+            endingVideoSrc={endingVideoSrc}
+            onEndingComplete={handleEndingComplete}
             coverColor={params.coverColor}
             outlineEnabled={params.outlineEnabled}
             outlineThickness={params.outlineThickness}
@@ -1529,10 +1587,11 @@ const App = () => {
             outlineColor={params.outlineColor}
             onOpennessUiSync={handleOpennessUiSync}
             onBookOpenChange={handleBookOpenChange}
+            onBeginningLeftBehind={handleBeginningLeftBehind}
             onAnimComplete={handleAnimComplete}
           />
           {showBeginningOverlay && !params.isAnimComplete && (
-            <BeginningSceneHtml onLeftBehind={handleBeginningLeftBehind} />
+            <BeginningSceneHtml />
           )}
         </Suspense>
       </Canvas>

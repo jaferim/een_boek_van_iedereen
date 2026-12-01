@@ -484,6 +484,96 @@ export const syncRendererShadows = (gl, shadowAnimated, forceUpdate) => {
   }
 };
 
+/**
+ * Builds a V-folded 2-page spread geometry sitting flush above both open
+ * spread pages (left page + crease bridge + right page) so full-spread
+ * ending animations stretch seamlessly across the open book.
+ */
+export const createSpreadVideoGeometry = () => {
+  const openX = PAGE_DEPTH / 2 + 0.001;
+  const openZ =
+    PAGE_DEPTH / 2 + 0.002 + (22 * PAGE_DEPTH * 0.9);
+  const readRise = 0.06;
+  const lift = PAGE_DEPTH / 2 + 0.004;
+  const cosR = Math.cos(readRise);
+  const sinR = Math.sin(readRise);
+  const halfH = PAGE_HEIGHT / 2;
+
+  const lsX = -openX - sinR * lift;
+  const lsZ = openZ + cosR * lift;
+  const loX = lsX - cosR * PAGE_WIDTH;
+  const loZ = lsZ + sinR * PAGE_WIDTH;
+
+  const rsX = openX + sinR * lift;
+  const rsZ = openZ + cosR * lift;
+  const roX = rsX + cosR * PAGE_WIDTH;
+  const roZ = rsZ + sinR * PAGE_WIDTH;
+
+  const totalWidth = roX - loX;
+  const uLs = (lsX - loX) / totalWidth;
+  const uRs = (rsX - loX) / totalWidth;
+
+  const positions = new Float32Array([
+    loX, -halfH, loZ,
+    lsX, -halfH, lsZ,
+    rsX, -halfH, rsZ,
+    roX, -halfH, roZ,
+    loX, halfH, loZ,
+    lsX, halfH, lsZ,
+    rsX, halfH, rsZ,
+    roX, halfH, roZ,
+  ]);
+
+  const uvs = new Float32Array([
+    0, 0,
+    uLs, 0,
+    uRs, 0,
+    1, 0,
+    0, 1,
+    uLs, 1,
+    uRs, 1,
+    1, 1,
+  ]);
+
+  const indices = [
+    0, 1, 5, 0, 5, 4,
+    1, 2, 6, 1, 6, 5,
+    2, 3, 7, 2, 7, 6,
+  ];
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+export const assignMeshMaterial = (mesh, material) => {
+  if (!mesh) return;
+  if (material) {
+    mesh.material = material;
+    mesh.visible = true;
+  } else {
+    mesh.visible = false;
+  }
+};
+
+export const setMeshVisibility = (mesh, visible) => {
+  if (!mesh) return;
+  mesh.visible = visible;
+};
+
+export const setMaterialOpacity = (material, opacity) => {
+  if (!material) return;
+  material.opacity = opacity;
+};
+
+export const markTextureNeedsUpdate = (texture) => {
+  if (!texture) return;
+  texture.needsUpdate = true;
+};
+
 export const createSceneIntroTimeline = (
   animEntries,
   floorPencilUniforms,

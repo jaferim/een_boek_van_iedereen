@@ -1,5 +1,5 @@
 import { useGSAP } from "@gsap/react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useThree } from "@react-three/fiber";
 import * as CANNON from "cannon-es";
 import gsap from "gsap";
 import { useEffect, useRef } from "react";
@@ -18,6 +18,7 @@ import {
   PAGE_HEIGHT,
   PAGE_WIDTH,
   SPINE_WIDTH,
+  SVG_HTML_DISTANCE,
   TABLE_CENTER_XZ,
   TABLE_TOP_Y,
 } from "../utils/sceneConstants";
@@ -77,11 +78,13 @@ export const setCameraPose = (camera, controls, positionVec, targetVec) => {
 export const useBookDropPhysics = ({
   groupRef,
   opennessRef,
+  opennessApplyRef,
   replayKey,
   manualOpenKey,
   started = true,
   onOpennessUiSync,
   onBookOpenChange,
+  onBeginningLeftBehind,
   onAnimComplete,
 }) => {
   const { camera, controls, invalidate } = useThree();
@@ -95,6 +98,7 @@ export const useBookDropPhysics = ({
       if (opennessRef) {
         opennessRef.current = 0;
       }
+      opennessApplyRef?.current?.(0);
       onBookOpenChange?.(false);
       onOpennessUiSync?.(0);
 
@@ -184,6 +188,16 @@ export const useBookDropPhysics = ({
       const camStartDir = new THREE.Vector3();
       const camCloseDir = camCloseOffset.clone().normalize();
       const camCurrDir = new THREE.Vector3();
+      const camForward = new THREE.Vector3();
+      const toSvgPlane = new THREE.Vector3();
+      const svgPlaneDir = CAMERA_TARGET_VECTOR.clone()
+        .sub(CAMERA_OVERHEAD_VECTOR)
+        .normalize();
+      const svgPlanePos = CAMERA_OVERHEAD_VECTOR.clone().addScaledVector(
+        svgPlaneDir,
+        SVG_HTML_DISTANCE,
+      );
+      let leftBeginningBehind = false;
       const camCloseDist = camCloseOffset.length();
       let camStartDist = CAMERA_OVERHEAD_VECTOR.distanceTo(CAMERA_TARGET_VECTOR);
       const camProxy = { t: 0 };
@@ -202,6 +216,7 @@ export const useBookDropPhysics = ({
               if (opennessRef) {
                 opennessRef.current = openProxy.t;
               }
+              opennessApplyRef?.current?.(openProxy.t);
               if (Math.abs(openProxy.t - sim.lastReportedOpen) > 0.015) {
                 sim.lastReportedOpen = openProxy.t;
                 onOpennessUiSync?.(openProxy.t);
@@ -214,6 +229,7 @@ export const useBookDropPhysics = ({
               if (opennessRef) {
                 opennessRef.current = 1;
               }
+              opennessApplyRef?.current?.(1);
               sim.lastReportedOpen = 1;
               onOpennessUiSync?.(1);
               onBookOpenChange?.(true);
@@ -274,6 +290,14 @@ export const useBookDropPhysics = ({
             } else {
               camera.lookAt(CAMERA_TARGET_VECTOR);
             }
+            if (!leftBeginningBehind && onBeginningLeftBehind) {
+              camForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+              toSvgPlane.copy(svgPlanePos).sub(camera.position);
+              if (toSvgPlane.dot(camForward) < -0.05) {
+                leftBeginningBehind = true;
+                onBeginningLeftBehind();
+              }
+            }
           },
           onComplete: () => {
             setCameraPose(
@@ -289,7 +313,55 @@ export const useBookDropPhysics = ({
         CAMERA_ZOOM_DELAY,
       );
 
+      const stepPhysics = (_time, deltaMs) => {
+        const group = groupRef.current;
+        if (!group || !sim.dropped || sim.bookSettled) return;
+
+        const dt = Math.min((deltaMs || 16.67) / 1000, 0.05);
+        sim.world.step(1 / 60, dt, 3);
+
+        if (sim.impacted) {
+          sim.bookBody.position.x = THREE.MathUtils.lerp(
+            sim.bookBody.position.x,
+            BOOK_POSITION[0],
+            Math.min(1, dt * 10),
+          );
+          sim.bookBody.position.z = THREE.MathUtils.lerp(
+            sim.bookBody.position.z,
+            BOOK_POSITION[2],
+            Math.min(1, dt * 10),
+          );
+        }
+
+        const settleWeight = THREE.MathUtils.smoothstep(
+          sim.openProgress,
+          0.25,
+          0.75,
+        );
+        const bq = sim.bookBody.quaternion;
+        const bodyQuat = tempBodyQuatRef.current.set(bq.x, bq.y, bq.z, bq.w);
+        const tiltQuat = tempTiltQuatRef.current
+          .copy(bodyQuat)
+          .multiply(BOOK_YAW_INV_QUAT)
+          .slerp(identityQuatRef.current, settleWeight);
+
+        const bp = sim.bookBody.position;
+        group.position.set(
+          THREE.MathUtils.lerp(bp.x, BOOK_POSITION[0], settleWeight),
+          THREE.MathUtils.lerp(
+            Math.max(bp.y, BOOK_POSITION[1]),
+            BOOK_POSITION[1],
+            settleWeight,
+          ),
+          THREE.MathUtils.lerp(bp.z, BOOK_POSITION[2], settleWeight),
+        );
+        group.quaternion.copy(tiltQuat).multiply(BOOK_BASE_QUAT);
+      };
+
+      gsap.ticker.add(stepPhysics);
+
       return () => {
+        gsap.ticker.remove(stepPhysics);
         bookBody.removeEventListener("collide", handleCollide);
         simRef.current = null;
       };
@@ -312,52 +384,7 @@ export const useBookDropPhysics = ({
       );
       groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
     }
+    opennessApplyRef?.current?.(opennessRef?.current ?? 0);
     invalidate();
-  }, [groupRef, invalidate, manualOpenKey]);
-
-  useFrame((_, delta) => {
-    const sim = simRef.current;
-    const group = groupRef.current;
-    if (!sim || !group || !sim.dropped || sim.bookSettled) return;
-
-    const dt = Math.min(delta, 0.05);
-    sim.world.step(1 / 60, dt, 3);
-
-    if (sim.impacted) {
-      sim.bookBody.position.x = THREE.MathUtils.lerp(
-        sim.bookBody.position.x,
-        BOOK_POSITION[0],
-        Math.min(1, dt * 10),
-      );
-      sim.bookBody.position.z = THREE.MathUtils.lerp(
-        sim.bookBody.position.z,
-        BOOK_POSITION[2],
-        Math.min(1, dt * 10),
-      );
-    }
-
-    const settleWeight = THREE.MathUtils.smoothstep(
-      sim.openProgress,
-      0.25,
-      0.75,
-    );
-    const bq = sim.bookBody.quaternion;
-    const bodyQuat = tempBodyQuatRef.current.set(bq.x, bq.y, bq.z, bq.w);
-    const tiltQuat = tempTiltQuatRef.current
-      .copy(bodyQuat)
-      .multiply(BOOK_YAW_INV_QUAT)
-      .slerp(identityQuatRef.current, settleWeight);
-
-    const bp = sim.bookBody.position;
-    group.position.set(
-      THREE.MathUtils.lerp(bp.x, BOOK_POSITION[0], settleWeight),
-      THREE.MathUtils.lerp(
-        Math.max(bp.y, BOOK_POSITION[1]),
-        BOOK_POSITION[1],
-        settleWeight,
-      ),
-      THREE.MathUtils.lerp(bp.z, BOOK_POSITION[2], settleWeight),
-    );
-    group.quaternion.copy(tiltQuat).multiply(BOOK_BASE_QUAT);
-  });
+  }, [groupRef, invalidate, manualOpenKey, opennessApplyRef, opennessRef]);
 };

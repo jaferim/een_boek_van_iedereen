@@ -188,6 +188,14 @@ export const useStoryStore = create((set, get) => ({
     });
   },
 
+  voteRandom: () => {
+    const state = get();
+    const activeIdx = state.rowStates.indexOf("active");
+    if (activeIdx === -1) return;
+    const randomKey = VOTE_KEYS[Math.floor(Math.random() * VOTE_KEYS.length)];
+    get().voteColor(VOTE_COLOR_MAP[randomKey]);
+  },
+
   advanceRow: () => {
     stopCountdownTimer();
     set((state) => {

@@ -66,9 +66,8 @@ const VOTE_COLUMNS = [
   },
 ];
 
-export const BookSpreadHtml = ({ side, opacity = 1 }) => {
+export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
   useGSAP(() => {});
-  const resetRows = useStoryStore((state) => state.resetRows);
   const activeRowIndex = useStoryStore((state) =>
     state.rowStates.indexOf("active"),
   );
@@ -109,7 +108,7 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
     return (
       <article
         style={sharedStyle}
-        className="left-page-container book-spread-fade-in"
+        className={`left-page-container ${isFadingOut ? "book-spread-fade-out" : "book-spread-fade-in"}`}
       >
         <header className="annotation-wrapper">
           <LineDivider strokeColor={"stroke-gray"} />
@@ -137,9 +136,13 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
     );
   }
 
+  if (!hasActiveRow) {
+    return null;
+  }
+
   return (
     <div
-      className="flex justify-between gap-4 relative book-spread-fade-in"
+      className={`flex justify-between gap-4 relative ${isFadingOut ? "book-spread-fade-out" : "book-spread-fade-in"}`}
       style={sharedStyle}
     >
       {VOTE_COLUMNS.map(
@@ -185,17 +188,6 @@ export const BookSpreadHtml = ({ side, opacity = 1 }) => {
             </div>
           );
         },
-      )}
-      {!hasActiveRow && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <button
-            type="button"
-            onClick={resetRows}
-            className="pointer-events-auto cursor-pointer bg-gray-dark text-bg text-sm font-medium px-8 py-4 rounded-lg active:scale-95 transition-transform"
-          >
-            Reset
-          </button>
-        </div>
       )}
     </div>
   );
