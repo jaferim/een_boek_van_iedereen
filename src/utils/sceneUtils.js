@@ -226,7 +226,7 @@ export const createFlatBoundaryOutlineGeometry = (geo) => {
  * Builds the shared skinned geometry for all inner pages (pivot at x = 0 spine edge).
  */
 export const createSharedPageGeometry = (depth = PAGE_DEPTH) => {
-  const geo = new THREE.BoxGeometry(PAGE_WIDTH, PAGE_HEIGHT, depth, 16, 4, 1);
+  const geo = new THREE.BoxGeometry(PAGE_WIDTH, PAGE_HEIGHT, depth, 10, 1, 1);
   geo.translate(PAGE_WIDTH / 2, 0, 0);
   addMiteredOutlineNormals(geo);
 
@@ -476,11 +476,20 @@ const finalizeMoonToCarpet = (moonTransition) => {
  * Builds the GSAP intro timeline morphing the floor moon into the solid carpet,
  * scaling furniture/plants in before the book drops, then popping the table into place.
  */
+export const syncRendererShadows = (gl, shadowAnimated, forceUpdate) => {
+  if (!gl?.shadowMap) return;
+  gl.shadowMap.autoUpdate = shadowAnimated;
+  if (shadowAnimated || forceUpdate) {
+    gl.shadowMap.needsUpdate = true;
+  }
+};
+
 export const createSceneIntroTimeline = (
   animEntries,
   floorPencilUniforms,
   started = true,
   moonTransition = null,
+  onFloorPencilComplete = null,
 ) => {
   const tableEntry = animEntries.find((e) => e.objectName === "Circle");
   const propEntries = animEntries
@@ -564,9 +573,14 @@ export const createSceneIntroTimeline = (
         value: 1,
         duration: 15,
         ease: "power3.out",
+        onComplete: () => {
+          onFloorPencilComplete?.();
+        },
       },
       0,
     );
+  } else {
+    onFloorPencilComplete?.();
   }
 
   propEntries.forEach((entry, idx) => {

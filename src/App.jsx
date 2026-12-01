@@ -6,11 +6,12 @@ import {
   useGLTF,
   useTexture,
 } from "@react-three/drei";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import gsap from "gsap";
 import GUI from "lil-gui";
 import {
   Suspense,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -81,18 +82,15 @@ import {
   createSharedPageGeometry,
   noopRaycast,
   splitPlantAndPotGeometry,
+  syncRendererShadows,
   updateSceneOutlines,
 } from "./utils/sceneUtils";
 
 /**
  * A page component using a 3-bone SkinnedMesh so it can curve smoothly
- * from the spine to the outer edge.
+ * from the spine to the outer edge. Bones & transforms are driven imperatively by Book.
  */
 const Page = ({
-  position = [0, 0, 0],
-  rotationY = 0,
-  bend1 = 0,
-  bend2 = 0,
   depth = PAGE_DEPTH,
   geometry,
   material,
@@ -100,11 +98,13 @@ const Page = ({
   castShadow = false,
   outlineMaterial = null,
   outlineEnabled = true,
+  registerPage,
+  pageIndex,
   children = null,
 }) => {
-  const meshRef = useRef(null);
+  const groupRef = useRef(null);
 
-  const { mesh, outlineMesh } = useMemo(() => {
+  const { mesh, outlineMesh, skeleton } = useMemo(() => {
     const bone0 = new THREE.Bone();
     const bone1 = new THREE.Bone();
     const bone2 = new THREE.Bone();
@@ -114,43 +114,42 @@ const Page = ({
     bone0.add(bone1);
     bone1.add(bone2);
 
-    const skeleton = new THREE.Skeleton([bone0, bone1, bone2]);
+    const skel = new THREE.Skeleton([bone0, bone1, bone2]);
 
     const skinnedMesh = new THREE.SkinnedMesh(geometry, material);
     skinnedMesh.castShadow = castShadow;
     skinnedMesh.receiveShadow = true;
-    // Only spread pages need raycasting for <Html occlude>; skip expensive CPU skinning raycasts on interior pages
-    if (!faceSide) {
-      skinnedMesh.raycast = noopRaycast;
-    }
+    skinnedMesh.raycast = noopRaycast;
 
     skinnedMesh.add(bone0);
-    skinnedMesh.bind(skeleton);
+    skinnedMesh.bind(skel);
 
     const outline = outlineMaterial
       ? createAttachedOutlineMesh(
           geometry,
-          skeleton,
+          skel,
           skinnedMesh.bindMatrix,
           outlineMaterial,
         )
       : null;
 
-    return { mesh: skinnedMesh, outlineMesh: outline };
-  }, [geometry, material, castShadow, faceSide, outlineMaterial]);
+    return { mesh: skinnedMesh, outlineMesh: outline, skeleton: skel };
+  }, [geometry, material, castShadow, outlineMaterial]);
 
-  // Update both bend bones inside an effect
   useEffect(() => {
-    const bones = meshRef.current?.skeleton?.bones;
-    if (bones) {
-      bones[1].rotation.y = bend1;
-      bones[2].rotation.y = bend2;
-    }
-  }, [bend1, bend2]);
+    registerPage?.(pageIndex, {
+      group: groupRef.current,
+      bones: skeleton.bones,
+    });
+    return () => {
+      registerPage?.(pageIndex, null);
+      skeleton.dispose();
+    };
+  }, [pageIndex, registerPage, skeleton]);
 
   return (
-    <group position={position} rotation-y={rotationY}>
-      <primitive ref={meshRef} object={mesh} />
+    <group ref={groupRef}>
+      <primitive object={mesh} />
       {outlineMesh && (
         <primitive object={outlineMesh} visible={outlineEnabled} />
       )}
@@ -158,7 +157,6 @@ const Page = ({
       {faceSide && children && (
         <Html
           transform
-          occlude
           wrapperClass="mix-blend-multiply"
           distanceFactor={0.5}
           pointerEvents="none"
@@ -179,24 +177,20 @@ const Page = ({
 /**
  * Single continuous hardback cover (back cover + spine + front cover) using a 3-bone SkinnedMesh.
  * A tight HINGE_RADIUS keeps the spine flat and boxy while creasing cleanly at both corners.
- * - rightAngle / leftAngle: 0 = flat open, Math.PI / 2 = folded 90 deg closed
  */
 const BookCover = ({
-  rightAngle = 0,
-  leftAngle = 0,
   textures,
   color = COVER_COLOR,
   outlineEnabled = true,
   outlineThickness = 1,
   sketchWobble = 0.75,
   outlineColor = OUTLINE_COLOR,
+  registerCoverBones = null,
 }) => {
-  const meshRef = useRef(null);
-
-  const { mesh, outlineMesh, outlineMaterial } = useMemo(() => {
+  const { mesh, outlineMesh, outlineMaterial, skeleton } = useMemo(() => {
     const halfSpine = SPINE_WIDTH / 2;
-    const widthSegments = 96;
-    const heightSegments = 13;
+    const widthSegments = 48;
+    const heightSegments = 3;
     const coverHeight = PAGE_HEIGHT + 0.05;
     const geo = new THREE.BoxGeometry(
       COVER_TOTAL_WIDTH,
@@ -255,7 +249,7 @@ const BookCover = ({
     boneCenter.add(boneRight);
     boneCenter.add(boneLeft);
 
-    const skeleton = new THREE.Skeleton([boneCenter, boneRight, boneLeft]);
+    const skel = new THREE.Skeleton([boneCenter, boneRight, boneLeft]);
 
     const pos = geo.attributes.position;
     const skinIndices = [];
@@ -303,13 +297,14 @@ const BookCover = ({
     const skinnedMesh = new THREE.SkinnedMesh(geo, mat);
     skinnedMesh.castShadow = true;
     skinnedMesh.receiveShadow = true;
+    skinnedMesh.raycast = noopRaycast;
     skinnedMesh.add(boneCenter);
-    skinnedMesh.bind(skeleton);
+    skinnedMesh.bind(skel);
 
     const outlineMat = createSketchOutlineMaterial();
     const outline = createAttachedOutlineMesh(
       geo,
-      skeleton,
+      skel,
       skinnedMesh.bindMatrix,
       outlineMat,
     );
@@ -318,29 +313,24 @@ const BookCover = ({
       mesh: skinnedMesh,
       outlineMesh: outline,
       outlineMaterial: outlineMat,
+      skeleton: skel,
     };
   }, [textures]);
 
   useEffect(() => {
+    registerCoverBones?.(skeleton.bones);
     return () => {
+      registerCoverBones?.(null);
+      skeleton.dispose();
       mesh.geometry.dispose();
       mesh.material.dispose();
       outlineMaterial.dispose();
     };
-  }, [mesh, outlineMaterial]);
+  }, [registerCoverBones, mesh, outlineMaterial, skeleton]);
 
   useEffect(() => {
-    const currentMesh = meshRef.current;
-    if (!currentMesh) return;
-
-    currentMesh.material.color.set(color);
-
-    const bones = currentMesh.skeleton?.bones;
-    if (bones) {
-      bones[1].rotation.y = -rightAngle;
-      bones[2].rotation.y = leftAngle;
-    }
-  }, [color, rightAngle, leftAngle]);
+    mesh.material.color.set(color);
+  }, [mesh, color]);
 
   useEffect(() => {
     updateSketchOutlineMaterial(outlineMaterial, {
@@ -353,16 +343,22 @@ const BookCover = ({
 
   return (
     <>
-      <primitive ref={meshRef} object={mesh} />
+      <primitive object={mesh} />
       <primitive object={outlineMesh} visible={outlineEnabled} />
     </>
   );
 };
 
 const INNER_PAGE_COUNT = TOTAL_PAGES - 2;
+const RENDER_LEAF_COUNT = 26;
+const STACK_SPAN_WIDTH = (INNER_PAGE_COUNT - 1) * PAGE_DEPTH;
+const RENDER_LEAF_INDICES = Array.from(
+  { length: RENDER_LEAF_COUNT },
+  (_, i) => i,
+);
 
 const Book = ({
-  openness = 1,
+  opennessRef,
   pageBend = 0.25,
   coverColor = COVER_COLOR,
   replayKey = 0,
@@ -373,8 +369,28 @@ const Book = ({
   outlineColor = OUTLINE_COLOR,
 }) => {
   // Load and configure paper & leather textures once for the whole book instead of per page
+  const { invalidate } = useThree();
   const paperTextures = useTexture(PAPER_TEXTURE_PATHS, configurePaperTextures);
   const coverTextures = useTexture(COVER_TEXTURE_PATHS, configureCoverTextures);
+
+  const rootGroupRef = useRef(null);
+  const coverBonesRef = useRef(null);
+  const pageEntriesRef = useRef([]);
+  const lastAppliedOpennessRef = useRef(-1);
+
+  const registerCoverBones = useCallback((bones) => {
+    coverBonesRef.current = bones;
+    if (bones) {
+      lastAppliedOpennessRef.current = -1;
+    }
+  }, []);
+
+  const registerPage = useCallback((idx, entry) => {
+    pageEntriesRef.current[idx] = entry;
+    if (entry) {
+      lastAppliedOpennessRef.current = -1;
+    }
+  }, []);
 
   const pageGeometry = useMemo(() => createSharedPageGeometry(PAGE_DEPTH), []);
 
@@ -424,95 +440,121 @@ const Book = ({
     });
   }, [pageOutlineMaterial, outlineColor, outlineThickness, sketchWobble]);
 
-  // Cover folds from 0 (flat open) to Math.PI / 2 (closed)
-  const coverFold = (1 - openness) * (Math.PI / 2);
+  useEffect(() => {
+    lastAppliedOpennessRef.current = -1;
+  }, [pageBend, replayKey]);
 
-  // Tilt the rig while compensating for the right-hinge pivot so the back cover
-  // stays anchored stationary on the table as the front cover opens right-to-left.
-  const closedTilt = (1 - openness) * (Math.PI / 2);
-  const halfSpine = SPINE_WIDTH / 2;
-  const closedLiftZ = halfSpine * Math.sin(closedTilt);
-  const closedOffsetX = halfSpine * (1 - Math.cos(closedTilt));
+  const applyOpennessPose = useCallback(
+    (openness) => {
+      const root = rootGroupRef.current;
+      if (!root) return;
 
-  // Inward fan curve peaks around mid-open (~0.45) and fades out when fully closed or fully open
-  const inwardWeight = Math.sin(openness * Math.PI) * (1 - openness * openness);
-  // Reading arch ramps up past ~0.35 so pages settle back down onto the cover when fully open
-  const readingWeight = THREE.MathUtils.smoothstep(openness, 0.35, 1.0);
+      const coverFold = (1 - openness) * (Math.PI / 2);
+      const halfSpine = SPINE_WIDTH / 2;
+      const closedLiftZ = halfSpine * Math.sin(coverFold);
+      const closedOffsetX = halfSpine * (1 - Math.cos(coverFold));
 
-  return (
-    <group position={[closedOffsetX, 0, closedLiftZ]} rotation-y={closedTilt}>
-      <BookCover
-        rightAngle={coverFold}
-        leftAngle={coverFold}
-        textures={coverTextures}
-        color={coverColor}
-        outlineEnabled={outlineEnabled}
-        outlineThickness={outlineThickness}
-        sketchWobble={sketchWobble}
-        outlineColor={outlineColor}
-      />
+      root.position.set(closedOffsetX, 0, closedLiftZ);
+      root.rotation.y = coverFold;
 
-      {/* Inner pages (p = 0 .. INNER_PAGE_COUNT - 1, right-to-left across the spine) */}
-      {Array.from({ length: INNER_PAGE_COUNT }).map((_, p) => {
-        const halfCount = INNER_PAGE_COUNT / 2;
+      const coverBones = coverBonesRef.current;
+      if (coverBones) {
+        coverBones[1].rotation.y = -coverFold;
+        coverBones[2].rotation.y = coverFold;
+      }
+
+      const inwardWeight =
+        Math.sin(openness * Math.PI) * (1 - openness * openness);
+      const readingWeight = THREE.MathUtils.smoothstep(openness, 0.35, 1.0);
+      const halfCount = RENDER_LEAF_COUNT / 2;
+      const fullHalfCount = INNER_PAGE_COUNT / 2;
+      const leafStep = STACK_SPAN_WIDTH / (RENDER_LEAF_COUNT - 1);
+
+      for (let p = 0; p < RENDER_LEAF_COUNT; p++) {
+        const entry = pageEntriesRef.current[p];
+        if (!entry || !entry.group) continue;
+
         const isRight = p < halfCount;
         const sideSign = isRight ? 1 : -1;
-
-        // Only the two centermost pages face the reader when open down the middle
-        const isRightSpread = p === halfCount - 1;
-        const isLeftSpread = p === halfCount;
-        const isSpreadPage = isRightSpread || isLeftSpread;
-        const faceSide = isRightSpread ? "front" : isLeftSpread ? "back" : null;
-
-        // t = 0 at outermost cover-resting page, t = 1 at innermost center page
+        const isSpreadPage = p === halfCount - 1 || p === halfCount;
         const t = isRight
           ? p / (halfCount - 1)
-          : (INNER_PAGE_COUNT - 1 - p) / (halfCount - 1);
+          : (RENDER_LEAF_COUNT - 1 - p) / (halfCount - 1);
 
-        // When closed, pages stack horizontally across SPINE_WIDTH; when open, the bound stack
-        // rotates into a vertical Z stack near the center crease so outer page edges stay nearly flush
-        const stackX = ((INNER_PAGE_COUNT - 1) / 2 - p) * PAGE_DEPTH;
+        const stackX = ((RENDER_LEAF_COUNT - 1) / 2 - p) * leafStep;
         const openX = sideSign * (PAGE_DEPTH / 2 + 0.001);
         const xPos = THREE.MathUtils.lerp(stackX, openX, openness);
-
         const openZ =
-          PAGE_DEPTH / 2 + 0.002 + t * ((halfCount - 1) * PAGE_DEPTH * 0.9);
+          PAGE_DEPTH / 2 + 0.002 + t * ((fullHalfCount - 1) * PAGE_DEPTH * 0.9);
         const zPos = openness * openZ;
 
-        // Transition root angle from mid-open fan to flat-open reading spread.
-        // The two center reading pages settle to a flat 0.06 rad plane so <Html transform> sits flush.
         const fanRise = 0.02 + Math.pow(t, 1.2) * 0.85;
         const readRise = isSpreadPage ? 0.06 : 0.015 + t * 0.09;
         const openRise = THREE.MathUtils.lerp(fanRise, readRise, readingWeight);
         const openRot = isRight ? -openRise : -Math.PI + openRise;
-
-        // Closed rotation (-Math.PI / 2) points straight forward (+Z) inside the cover
         const pageRotation = THREE.MathUtils.lerp(
           -Math.PI / 2,
           openRot,
           openness,
         );
 
-        // Curve inward while partially open; flatten the two center pages when open for <Html transform>
         const inwardBend = -sideSign * t * (pageBend * 1.4) * inwardWeight;
         const archFactor = isSpreadPage ? 0 : readingWeight;
         const readBend1 = sideSign * (0.01 + t * 0.075) * archFactor;
         const readBend2 = sideSign * (0.004 + t * 0.025) * archFactor;
-
         const bend1 = (inwardBend * 0.65 + readBend1) * openness;
         const bend2 = (inwardBend * 0.35 + readBend2) * openness;
 
-        const isOuterPage = p === 0 || p === INNER_PAGE_COUNT - 1;
-        const hasOutline = !isSpreadPage && (isOuterPage || p % 3 === 0);
+        entry.group.position.set(xPos, 0, zPos);
+        entry.group.rotation.y = pageRotation;
+        if (entry.bones) {
+          entry.bones[1].rotation.y = bend1;
+          entry.bones[2].rotation.y = bend2;
+        }
+      }
+    },
+    [pageBend],
+  );
+
+  useFrame(() => {
+    const currentOpenness = opennessRef?.current ?? 0;
+    if (currentOpenness === lastAppliedOpennessRef.current) return;
+    lastAppliedOpennessRef.current = currentOpenness;
+    applyOpennessPose(currentOpenness);
+  });
+
+  useEffect(() => {
+    applyOpennessPose(opennessRef?.current ?? 0);
+    invalidate();
+  }, [applyOpennessPose, invalidate, opennessRef]);
+
+  return (
+    <group ref={rootGroupRef}>
+      <BookCover
+        textures={coverTextures}
+        color={coverColor}
+        outlineEnabled={outlineEnabled}
+        outlineThickness={outlineThickness}
+        sketchWobble={sketchWobble}
+        outlineColor={outlineColor}
+        registerCoverBones={registerCoverBones}
+      />
+
+      {RENDER_LEAF_INDICES.map((p) => {
+        const halfCount = RENDER_LEAF_COUNT / 2;
+        const isRightSpread = p === halfCount - 1;
+        const isLeftSpread = p === halfCount;
+        const isSpreadPage = isRightSpread || isLeftSpread;
+        const faceSide = isRightSpread ? "front" : isLeftSpread ? "back" : null;
+        const isOuterPage = p === 0 || p === RENDER_LEAF_COUNT - 1;
+        const hasOutline = !isSpreadPage && (isOuterPage || p % 2 === 0);
 
         return (
           <Page
             key={p}
-            position={[xPos, 0, zPos]}
-            rotationY={pageRotation}
+            pageIndex={p}
+            registerPage={registerPage}
             depth={PAGE_DEPTH}
-            bend1={bend1}
-            bend2={bend2}
             geometry={pageGeometry}
             material={pageMaterial}
             faceSide={faceSide}
@@ -547,6 +589,7 @@ const BookSceneEnvironment = ({
   ribbonWidth = 0.0011,
   ribbonOpacity = 1,
   ribbonColor = DEFAULT_PENCIL_COLOR,
+  onFloorPencilComplete = null,
 }) => {
   const { scene } = useGLTF("/book_scene.glb");
   const paperTextures = useTexture(PAPER_TEXTURE_PATHS, configurePaperTextures);
@@ -596,12 +639,8 @@ const BookSceneEnvironment = ({
           mesh.receiveShadow = false;
           continue;
         }
-        const {
-          fillGeometry,
-          solidDiskGeometry,
-          outerStrokeGeometry,
-          holes,
-        } = createMoonFloorGeometries();
+        const { fillGeometry, solidDiskGeometry, outerStrokeGeometry, holes } =
+          createMoonFloorGeometries();
         if (fillGeometry) {
           extraGeometries.push(fillGeometry);
           mesh.geometry = fillGeometry;
@@ -816,6 +855,7 @@ const BookSceneEnvironment = ({
         floorPencilUniforms,
         started,
         moonTransition,
+        onFloorPencilComplete,
       ),
     {
       dependencies: [
@@ -824,6 +864,7 @@ const BookSceneEnvironment = ({
         replayKey,
         started,
         moonTransition,
+        onFloorPencilComplete,
       ],
       revertOnUpdate: true,
     },
@@ -931,31 +972,34 @@ const AnimatedDroppingBook = ({
   replayKey,
   manualOpenKey,
   started = true,
-  openness,
+  opennessRef,
   showHtml,
   coverColor,
   outlineEnabled,
   outlineThickness,
   sketchWobble,
   outlineColor,
-  onOpennessChange,
+  onOpennessUiSync,
+  onBookOpenChange,
   onAnimComplete,
 }) => {
   const groupRef = useRef(null);
 
   useBookDropPhysics({
     groupRef,
+    opennessRef,
     replayKey,
     manualOpenKey,
     started,
-    onOpennessChange,
+    onOpennessUiSync,
+    onBookOpenChange,
     onAnimComplete,
   });
 
   return (
     <group ref={groupRef} scale={BOOK_TABLE_SCALE}>
       <Book
-        openness={openness}
+        opennessRef={opennessRef}
         showHtml={showHtml}
         coverColor={coverColor}
         replayKey={replayKey}
@@ -976,10 +1020,13 @@ const SVG_HTML_DISTANCE_FACTOR = 10;
  * camera ray so it stays fixed in 3D world space and gets left behind outside/behind
  * the camera frustum as the camera descends toward the falling book.
  */
-const BeginningSceneHtml = () => {
+const BeginningSceneHtml = memo(({ onLeftBehind = null }) => {
   const { camera, size } = useThree();
+  const leftBehindRef = useRef(false);
+  const camForwardRef = useRef(new THREE.Vector3());
+  const toPlaneRef = useRef(new THREE.Vector3());
 
-  const { position, quaternion, scale } = useMemo(() => {
+  const { position, posVector, quaternion, scale } = useMemo(() => {
     const dirToTarget = CAMERA_TARGET_VECTOR.clone()
       .sub(CAMERA_OVERHEAD_VECTOR)
       .normalize();
@@ -1002,10 +1049,21 @@ const BeginningSceneHtml = () => {
 
     return {
       position: [pos.x, pos.y, pos.z],
+      posVector: pos,
       quaternion: [quat.x, quat.y, quat.z, quat.w],
       scale: s,
     };
   }, [camera.fov, size.height]);
+
+  useFrame(() => {
+    if (leftBehindRef.current || !onLeftBehind) return;
+    camForwardRef.current.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    toPlaneRef.current.copy(posVector).sub(camera.position);
+    if (toPlaneRef.current.dot(camForwardRef.current) < -0.05) {
+      leftBehindRef.current = true;
+      onLeftBehind();
+    }
+  });
 
   return (
     <group position={position} quaternion={quaternion} scale={scale}>
@@ -1024,6 +1082,25 @@ const BeginningSceneHtml = () => {
       </Html>
     </group>
   );
+});
+
+/**
+ * Coordinates demand-mode invalidations and static shadow map caching so idle
+ * periods consume near-zero GPU work while keeping sliders and orbit crisp.
+ */
+const SceneController = ({
+  shadowAnimated,
+  shadowTriggerKey,
+  invalidateKey,
+}) => {
+  const { gl, invalidate } = useThree();
+
+  useEffect(() => {
+    syncRendererShadows(gl, shadowAnimated, shadowTriggerKey > 0);
+    invalidate();
+  }, [gl, invalidate, shadowAnimated, shadowTriggerKey, invalidateKey]);
+
+  return null;
 };
 
 const App = () => {
@@ -1063,8 +1140,47 @@ const App = () => {
     }
   }, [crowdWebcam, isHudOpen]);
 
+  const opennessRef = useRef(0);
+  const [isBookOpen, setIsBookOpen] = useState(false);
+  const [isFloorPencilComplete, setIsFloorPencilComplete] = useState(false);
+  const [isOrbitActive, setIsOrbitActive] = useState(false);
+  const orbitEndTimerRef = useRef(null);
+
+  const handleOrbitStart = useCallback(() => {
+    if (orbitEndTimerRef.current) {
+      clearTimeout(orbitEndTimerRef.current);
+      orbitEndTimerRef.current = null;
+    }
+    setIsOrbitActive(true);
+  }, []);
+
+  const handleOrbitEnd = useCallback(() => {
+    if (orbitEndTimerRef.current) {
+      clearTimeout(orbitEndTimerRef.current);
+    }
+    orbitEndTimerRef.current = setTimeout(() => {
+      orbitEndTimerRef.current = null;
+      setIsOrbitActive(false);
+    }, 850);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (orbitEndTimerRef.current) {
+        clearTimeout(orbitEndTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleFloorPencilComplete = useCallback(() => {
+    setIsFloorPencilComplete(true);
+  }, []);
+
+  const handleBeginningLeftBehind = useCallback(() => {
+    setShowBeginningOverlay(false);
+  }, []);
+
   const [params, setParams] = useState({
-    openness: 0,
     isAnimComplete: false,
     isIntroStarted: false,
     coverColor: COVER_COLOR,
@@ -1087,12 +1203,15 @@ const App = () => {
     orbitEnabled: true,
   });
 
-  const handleAnimOpenness = useCallback((nextOpenness) => {
-    setParams((prev) => ({ ...prev, openness: nextOpenness }));
+  const handleOpennessUiSync = useCallback((nextOpenness) => {
     if (bookGuiStateRef.current) {
       bookGuiStateRef.current.openness = nextOpenness;
       openCtrlRef.current?.updateDisplay();
     }
+  }, []);
+
+  const handleBookOpenChange = useCallback((open) => {
+    setIsBookOpen(open);
   }, []);
 
   const handleAnimComplete = useCallback(() => {
@@ -1110,11 +1229,13 @@ const App = () => {
       outlineColor: OUTLINE_COLOR,
       replayAnim: () => {
         state.openness = 0;
+        opennessRef.current = 0;
         openCtrlRef.current?.updateDisplay();
+        setIsBookOpen(false);
+        setIsFloorPencilComplete(false);
         setShowBeginningOverlay(true);
         setParams((prev) => ({
           ...prev,
-          openness: 0,
           isAnimComplete: false,
           isIntroStarted: false,
           replayKey: prev.replayKey + 1,
@@ -1141,10 +1262,11 @@ const App = () => {
       .add(state, "openness", 0, 1, 0.01)
       .name("Open")
       .onChange(() => {
+        opennessRef.current = state.openness;
+        setIsBookOpen(state.openness >= 1);
         setShowBeginningOverlay(false);
         setParams((prev) => ({
           ...prev,
-          openness: state.openness,
           isAnimComplete: state.openness >= 1,
           isIntroStarted: true,
           manualOpenKey: prev.manualOpenKey + 1,
@@ -1282,6 +1404,11 @@ const App = () => {
     { dependencies: [params.replayKey], revertOnUpdate: true },
   );
 
+  const isRenderingActive =
+    (params.isIntroStarted &&
+      (!params.isAnimComplete || !isFloorPencilComplete)) ||
+    isOrbitActive;
+
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
   const radialBlurLayers =
     params.radialBlurEnabled && params.radialBlurAmount > 0
@@ -1315,10 +1442,22 @@ const App = () => {
         />
       )}
       <Canvas
-        shadows="soft"
+        frameloop={isRenderingActive ? "always" : "demand"}
+        dpr={[1, 1.5]}
+        shadows
+        gl={{ powerPreference: "high-performance", antialias: true }}
         camera={{ position: DEFAULT_CAMERA_POSITION }}
         style={{ background: params.bgColor }}
       >
+        <SceneController
+          shadowAnimated={params.isIntroStarted && !params.isAnimComplete}
+          shadowTriggerKey={
+            params.manualOpenKey +
+            params.replayKey +
+            (params.outlineEnabled ? 1 : 0)
+          }
+          invalidateKey={params}
+        />
         <color attach="background" args={[params.bgColor]} />
 
         <ambientLight intensity={params.ambientIntensity} />
@@ -1328,12 +1467,12 @@ const App = () => {
           intensity={params.keyIntensity}
           color="#fff0db"
           castShadow
-          shadow-mapSize-width={2048}
-          shadow-mapSize-height={2048}
-          shadow-camera-left={-2}
-          shadow-camera-right={2}
-          shadow-camera-top={2}
-          shadow-camera-bottom={-2}
+          shadow-mapSize-width={1024}
+          shadow-mapSize-height={1024}
+          shadow-camera-left={-1.65}
+          shadow-camera-right={1.65}
+          shadow-camera-top={1.65}
+          shadow-camera-bottom={-1.65}
           shadow-camera-near={0.5}
           shadow-camera-far={8}
           shadow-bias={-0.0001}
@@ -1358,6 +1497,8 @@ const App = () => {
           makeDefault
           enabled={params.orbitEnabled}
           target={CAMERA_TARGET}
+          onStart={handleOrbitStart}
+          onEnd={handleOrbitEnd}
         />
 
         <Suspense fallback={null}>
@@ -1373,23 +1514,25 @@ const App = () => {
             outlineThickness={params.outlineThickness}
             sketchWobble={params.sketchWobble}
             outlineColor={params.outlineColor}
+            onFloorPencilComplete={handleFloorPencilComplete}
           />
           <AnimatedDroppingBook
             replayKey={params.replayKey}
             manualOpenKey={params.manualOpenKey}
             started={params.isIntroStarted}
-            openness={params.openness}
-            showHtml={params.openness >= 1}
+            opennessRef={opennessRef}
+            showHtml={isBookOpen}
             coverColor={params.coverColor}
             outlineEnabled={params.outlineEnabled}
             outlineThickness={params.outlineThickness}
             sketchWobble={params.sketchWobble}
             outlineColor={params.outlineColor}
-            onOpennessChange={handleAnimOpenness}
+            onOpennessUiSync={handleOpennessUiSync}
+            onBookOpenChange={handleBookOpenChange}
             onAnimComplete={handleAnimComplete}
           />
           {showBeginningOverlay && !params.isAnimComplete && (
-            <BeginningSceneHtml />
+            <BeginningSceneHtml onLeftBehind={handleBeginningLeftBehind} />
           )}
         </Suspense>
       </Canvas>

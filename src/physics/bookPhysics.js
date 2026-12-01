@@ -76,13 +76,15 @@ export const setCameraPose = (camera, controls, positionVec, targetVec) => {
 
 export const useBookDropPhysics = ({
   groupRef,
+  opennessRef,
   replayKey,
   manualOpenKey,
   started = true,
-  onOpennessChange,
+  onOpennessUiSync,
+  onBookOpenChange,
   onAnimComplete,
 }) => {
-  const { camera, controls } = useThree();
+  const { camera, controls, invalidate } = useThree();
   const simRef = useRef(null);
   const tempBodyQuatRef = useRef(new THREE.Quaternion());
   const tempTiltQuatRef = useRef(new THREE.Quaternion());
@@ -90,6 +92,12 @@ export const useBookDropPhysics = ({
 
   useGSAP(
     (context) => {
+      if (opennessRef) {
+        opennessRef.current = 0;
+      }
+      onBookOpenChange?.(false);
+      onOpennessUiSync?.(0);
+
       if (groupRef.current) {
         groupRef.current.position.set(
           BOOK_POSITION[0],
@@ -106,6 +114,7 @@ export const useBookDropPhysics = ({
         CAMERA_OVERHEAD_VECTOR,
         CAMERA_TARGET_VECTOR,
       );
+      invalidate();
 
       if (!started) {
         simRef.current = null;
@@ -190,18 +199,24 @@ export const useBookDropPhysics = ({
             ease: "power3.out",
             onUpdate: () => {
               sim.openProgress = openProxy.t;
-              if (Math.abs(openProxy.t - sim.lastReportedOpen) > 0.004) {
-                sim.lastReportedOpen = openProxy.t;
-                onOpennessChange(openProxy.t);
+              if (opennessRef) {
+                opennessRef.current = openProxy.t;
               }
+              if (Math.abs(openProxy.t - sim.lastReportedOpen) > 0.015) {
+                sim.lastReportedOpen = openProxy.t;
+                onOpennessUiSync?.(openProxy.t);
+              }
+              invalidate();
             },
             onComplete: () => {
               sim.openProgress = 1;
               sim.bookSettled = true;
-              if (sim.lastReportedOpen !== 1) {
-                sim.lastReportedOpen = 1;
-                onOpennessChange(1);
+              if (opennessRef) {
+                opennessRef.current = 1;
               }
+              sim.lastReportedOpen = 1;
+              onOpennessUiSync?.(1);
+              onBookOpenChange?.(true);
               if (groupRef.current) {
                 groupRef.current.position.set(
                   BOOK_POSITION[0],
@@ -210,6 +225,7 @@ export const useBookDropPhysics = ({
                 );
                 groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
               }
+              invalidate();
               checkAllSettled();
             },
           });
@@ -284,9 +300,10 @@ export const useBookDropPhysics = ({
   useEffect(() => {
     if (manualOpenKey === 0) return;
     const sim = simRef.current;
-    if (!sim) return;
-    sim.openTween?.kill();
-    sim.bookSettled = true;
+    if (sim) {
+      sim.openTween?.kill();
+      sim.bookSettled = true;
+    }
     if (groupRef.current) {
       groupRef.current.position.set(
         BOOK_POSITION[0],
@@ -295,7 +312,8 @@ export const useBookDropPhysics = ({
       );
       groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
     }
-  }, [groupRef, manualOpenKey]);
+    invalidate();
+  }, [groupRef, invalidate, manualOpenKey]);
 
   useFrame((_, delta) => {
     const sim = simRef.current;

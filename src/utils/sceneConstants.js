@@ -13,9 +13,9 @@ export const COVER_TOTAL_WIDTH =
   PAGE_WIDTH * 2 + SPINE_WIDTH + COVER_OVERHANG * 2;
 
 export const PAPER_TEXTURE_PATHS = {
-  map: "/textures/Paper001_4K-JPG/Paper001_4K_Color.jpg",
-  normalMap: "/textures/Paper001_4K-JPG/Paper001_4K_NormalGL.jpg",
-  roughnessMap: "/textures/Paper001_4K-JPG/Paper001_4K_Roughness.jpg",
+  map: "/textures/Paper001_1K-JPG/Paper001_1K_Color.jpg",
+  normalMap: "/textures/Paper001_1K-JPG/Paper001_1K_NormalGL.jpg",
+  roughnessMap: "/textures/Paper001_1K-JPG/Paper001_1K_Roughness.jpg",
 };
 
 // Leather026_1K-JPG_Color.jpg is near-black, so we omit `map` and tint with a light cover color
@@ -99,5 +99,5 @@ export const CAMERA_TARGET_VECTOR = new THREE.Vector3(...CAMERA_TARGET);
 export const DEFAULT_WORLD_SCALE = new THREE.Vector3(1, 1, 1);
 export const PAGE_BONE1_POS = 0.25 * PAGE_WIDTH;
 export const PAGE_BONE2_POS = 0.65 * PAGE_WIDTH;
-export const MAX_TEXTURE_ANISOTROPY = 8;
+export const MAX_TEXTURE_ANISOTROPY = 4;
 export const BEGINNING_SCENE_LINGER = 4;

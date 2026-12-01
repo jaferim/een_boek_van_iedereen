@@ -57,8 +57,8 @@ vec3 permutePencil(vec3 x) {
   return mod(((x * 34.0) + 1.0) * x, 289.0);
 }
 
-// 2D Simplex noise + analytic gradient: vec3(value, df/dx, df/dy)
-vec3 snoise2DGrad(vec2 v) {
+// 2D Simplex noise returning scalar value
+float snoise2D(vec2 v) {
   const vec4 C = vec4(
     0.211324865405187,
     0.366025403784439,
@@ -80,7 +80,6 @@ vec3 snoise2DGrad(vec2 v) {
 
   vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
   vec3 m2 = m * m;
-  vec3 m3 = m2 * m;
   vec3 m4 = m2 * m2;
 
   vec3 x = 2.0 * fract(p * C.www) - 1.0;
@@ -94,21 +93,11 @@ vec3 snoise2DGrad(vec2 v) {
     a0.y * x12.x + h.y * x12.y,
     a0.z * x12.z + h.z * x12.w
   );
-  vec3 n = m4 * norm * g0;
-  float val = 130.0 * dot(n, vec3(1.0));
-
-  vec3 temp = -8.0 * m3 * norm * g0;
-  vec2 grad = 130.0 * vec2(
-    dot(temp, vec3(x0.x, x12.x, x12.z)) + dot(m4 * norm, a0),
-    dot(temp, vec3(x0.y, x12.y, x12.w)) + dot(m4 * norm, h)
-  );
-
-  return vec3(val, grad);
+  return 130.0 * dot(m4 * norm * g0, vec3(1.0));
 }
 
-float evalPencilOuterMask(vec2 xz) {
-  float r = length(xz - uPencilCenterXZ);
-  float edgeWave = 0.14 * snoise2DGrad(xz * 1.15 + vec2(4.2, 1.9)).x;
+float evalPencilOuterMask(vec2 xz, float r) {
+  float edgeWave = 0.14 * snoise2D(xz * 1.15 + vec2(4.2, 1.9));
   float waveWeight = smoothstep(uClearRadius * 0.8, uClearRadius + 0.35, r);
   return smoothstep(
     uClearRadius,
@@ -514,13 +503,14 @@ float evalPencilStroke(
   float pxSize,
   float strokeWidth
 ) {
-  if (d > strokeWidth * 2.5 + 0.015) return 0.0;
-  float pressure = 0.48 + 0.85 * (0.5 + 0.5 * snoise2DGrad(qp * 4.4 + seed).x);
-  float tooth = snoise2DGrad(qp * 95.0 + seed * 3.1).x;
+  if (d > strokeWidth * 1.65 + pxSize * 1.25) return 0.0;
+  float pressure = 0.48 + 0.85 * (0.5 + 0.5 * snoise2D(qp * 4.4 + seed));
+  float tooth = snoise2D(qp * 95.0 + seed * 3.1);
   float halfW = strokeWidth * pressure;
   float roughDist = d + tooth * strokeWidth * 0.26;
   float stroke = 1.0 - smoothstep(halfW - pxSize, halfW + pxSize, roughDist);
-  float graphite = clamp(0.84 + 0.16 * snoise2DGrad(qp * 140.0 + seed * 5.2).x, 0.70, 1.0);
+  if (stroke <= 0.002) return 0.0;
+  float graphite = clamp(0.84 + 0.16 * snoise2D(qp * 140.0 + seed * 5.2), 0.70, 1.0);
   return stroke * graphite;
 }
 
@@ -531,19 +521,26 @@ float evalCurveProgress(float delay, float span, float startOffset) {
 }
 
 float evalFloorPencilMask(vec2 xz) {
-  if (uDrawProgress <= 0.001) return 0.0;
-
   float scaleDiv = max(uRibbonScale, 0.2);
   vec2 rel = xz - uPencilCenterXZ;
   vec2 p = vec2(rel.x, -rel.y) / (max(uPatternWorldHeight, 0.5) * scaleDiv);
 
+  // Compute screen derivatives before early-out so quad derivatives stay well-defined
+  vec2 dpdx = dFdx(p);
+  vec2 dpdy = dFdy(p);
+
+  if (uDrawProgress <= 0.001) return 0.0;
+
+  float relLenSq = dot(rel, rel);
+  float minVisibleR = max(0.0, uClearRadius - 0.16);
+  if (relLenSq < minVisibleR * minVisibleR || relLenSq > 156.25) return 0.0;
+  if (abs(p.x) > 4.05 || abs(p.y) > 2.88) return 0.0;
+
   // Subtle hand-drawn paper tremor across all strokes
   vec2 qp = p
-    + 0.0032 * vec2(snoise2DGrad(p * 8.0).x, snoise2DGrad(p * 8.0 + vec2(13.7, 5.1)).x)
-    + 0.0008 * vec2(snoise2DGrad(p * 34.0 + vec2(4.2, 9.8)).x, snoise2DGrad(p * 34.0 + vec2(19.3, 2.7)).x);
+    + 0.0032 * vec2(snoise2D(p * 8.0), snoise2D(p * 8.0 + vec2(13.7, 5.1)))
+    + 0.0008 * vec2(snoise2D(p * 34.0 + vec2(4.2, 9.8)), snoise2D(p * 34.0 + vec2(19.3, 2.7)));
 
-  vec2 dpdx = dFdx(qp);
-  vec2 dpdy = dFdy(qp);
   float pxSize = clamp(length(vec2(length(dpdx), length(dpdy))) * 0.85, 0.0006, 0.028);
   float strokeWidth = uRibbonWidth / max(pow(scaleDiv, 0.8), 0.2);
 
@@ -585,8 +582,10 @@ float evalFloorPencilMask(vec2 xz) {
   m = max(m, evalPencilStroke(sdCurve12(qp, evalCurveProgress(0.07, 0.76, 0.10)), qp, vec2(22.1, 11.8), pxSize, strokeWidth));
   m = max(m, evalPencilStroke(sdCurve13(qp, evalCurveProgress(0.13, 0.78, 0.16)), qp, vec2(12.7, 25.6), pxSize, strokeWidth));
 
-  float outerMask = evalPencilOuterMask(xz);
-  float outerFade = smoothstep(12.5, 9.0, length(rel));
+  if (m <= 0.002) return 0.0;
+  float r = sqrt(relLenSq);
+  float outerMask = evalPencilOuterMask(xz, r);
+  float outerFade = smoothstep(12.5, 9.0, r);
   float drawFade = smoothstep(0.0, 0.06, uDrawProgress);
   return m * outerMask * outerFade * uRibbonOpacity * drawFade;
 }
@@ -620,7 +619,7 @@ export const createSceneSurfaceMaterial = (
 
   const invObjRot = objRot.clone().transpose();
 
-  material.customProgramCacheKey = () => "paper-cutout-triplanar-v2";
+  material.customProgramCacheKey = () => "paper-cutout-triplanar-v3";
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uPaperMap = { value: paperTextures.map };
     shader.uniforms.uPaperNormalMap = { value: paperTextures.normalMap };
@@ -690,32 +689,55 @@ export const createSceneSurfaceMaterial = (
           vec2 uvY = vPaperObjPos.xz * uPaperUvScale;
           vec2 uvZ = vPaperObjPos.xy * uPaperUvScale;
 
-          vec3 paperColX = texture2D(uPaperMap, uvX).rgb;
-          vec3 paperColY = texture2D(uPaperMap, uvY).rgb;
-          vec3 paperColZ = texture2D(uPaperMap, uvZ).rgb;
-          diffuseColor.rgb *= paperColX * blendW.x + paperColY * blendW.y + paperColZ * blendW.z;
-
-          float paperRoughX = texture2D(uPaperRoughnessMap, uvX).g;
-          float paperRoughY = texture2D(uPaperRoughnessMap, uvY).g;
-          float paperRoughZ = texture2D(uPaperRoughnessMap, uvZ).g;
-          roughnessFactor *= paperRoughX * blendW.x + paperRoughY * blendW.y + paperRoughZ * blendW.z;
-
-          vec3 tnX = texture2D(uPaperNormalMap, uvX).xyz * 2.0 - 1.0;
-          vec3 tnY = texture2D(uPaperNormalMap, uvY).xyz * 2.0 - 1.0;
-          vec3 tnZ = texture2D(uPaperNormalMap, uvZ).xyz * 2.0 - 1.0;
-          tnX.xy *= uPaperNormalScale;
-          tnY.xy *= uPaperNormalScale;
-          tnZ.xy *= uPaperNormalScale;
-
           vec3 axisSign = mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), paperObjN));
-          vec3 nX = vec3(tnX.xy * vec2(axisSign.x, 1.0) + paperObjN.zy, paperObjN.x);
-          vec3 nY = vec3(tnY.xy * vec2(axisSign.y, 1.0) + paperObjN.xz, paperObjN.y);
-          vec3 nZ = vec3(tnZ.xy * vec2(axisSign.z, 1.0) + paperObjN.xy, paperObjN.z);
-          vec3 objPerturbed = normalize(
-            nX.zyx * blendW.x +
-            nY.xzy * blendW.y +
-            nZ.xyz * blendW.z
-          );
+          vec3 objPerturbed;
+
+          // Fast path for flat axial faces (floor carpet, table top, cube faces): 3 fetches instead of 9
+          if (blendW.y > 0.995) {
+            diffuseColor.rgb *= texture2D(uPaperMap, uvY).rgb;
+            roughnessFactor *= texture2D(uPaperRoughnessMap, uvY).g;
+            vec3 tnY = texture2D(uPaperNormalMap, uvY).xyz * 2.0 - 1.0;
+            tnY.xy *= uPaperNormalScale;
+            objPerturbed = normalize(vec3(tnY.xy * vec2(axisSign.y, 1.0) + paperObjN.xz, paperObjN.y).xzy);
+          } else if (blendW.x > 0.995) {
+            diffuseColor.rgb *= texture2D(uPaperMap, uvX).rgb;
+            roughnessFactor *= texture2D(uPaperRoughnessMap, uvX).g;
+            vec3 tnX = texture2D(uPaperNormalMap, uvX).xyz * 2.0 - 1.0;
+            tnX.xy *= uPaperNormalScale;
+            objPerturbed = normalize(vec3(tnX.xy * vec2(axisSign.x, 1.0) + paperObjN.zy, paperObjN.x).zyx);
+          } else if (blendW.z > 0.995) {
+            diffuseColor.rgb *= texture2D(uPaperMap, uvZ).rgb;
+            roughnessFactor *= texture2D(uPaperRoughnessMap, uvZ).g;
+            vec3 tnZ = texture2D(uPaperNormalMap, uvZ).xyz * 2.0 - 1.0;
+            tnZ.xy *= uPaperNormalScale;
+            objPerturbed = normalize(vec3(tnZ.xy * vec2(axisSign.z, 1.0) + paperObjN.xy, paperObjN.z).xyz);
+          } else {
+            vec3 paperColX = texture2D(uPaperMap, uvX).rgb;
+            vec3 paperColY = texture2D(uPaperMap, uvY).rgb;
+            vec3 paperColZ = texture2D(uPaperMap, uvZ).rgb;
+            diffuseColor.rgb *= paperColX * blendW.x + paperColY * blendW.y + paperColZ * blendW.z;
+
+            float paperRoughX = texture2D(uPaperRoughnessMap, uvX).g;
+            float paperRoughY = texture2D(uPaperRoughnessMap, uvY).g;
+            float paperRoughZ = texture2D(uPaperRoughnessMap, uvZ).g;
+            roughnessFactor *= paperRoughX * blendW.x + paperRoughY * blendW.y + paperRoughZ * blendW.z;
+
+            vec3 tnX = texture2D(uPaperNormalMap, uvX).xyz * 2.0 - 1.0;
+            vec3 tnY = texture2D(uPaperNormalMap, uvY).xyz * 2.0 - 1.0;
+            vec3 tnZ = texture2D(uPaperNormalMap, uvZ).xyz * 2.0 - 1.0;
+            tnX.xy *= uPaperNormalScale;
+            tnY.xy *= uPaperNormalScale;
+            tnZ.xy *= uPaperNormalScale;
+
+            vec3 nX = vec3(tnX.xy * vec2(axisSign.x, 1.0) + paperObjN.zy, paperObjN.x);
+            vec3 nY = vec3(tnY.xy * vec2(axisSign.y, 1.0) + paperObjN.xz, paperObjN.y);
+            vec3 nZ = vec3(tnZ.xy * vec2(axisSign.z, 1.0) + paperObjN.xy, paperObjN.z);
+            objPerturbed = normalize(
+              nX.zyx * blendW.x +
+              nY.xzy * blendW.y +
+              nZ.xyz * blendW.z
+            );
+          }
           vec3 worldPerturbed = normalize(uPaperObjRot * objPerturbed);
           normal = normalize((viewMatrix * vec4(worldPerturbed, 0.0)).xyz);
         }
@@ -743,7 +765,7 @@ export const createFloorPencilMaterial = (pencilUniforms) => {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  material.customProgramCacheKey = () => "floor-pencil-shader-v5";
+  material.customProgramCacheKey = () => "floor-pencil-shader-v6";
   material.onBeforeCompile = (shader) => {
     bindFloorPencilUniforms(shader, pencilUniforms);
     shader.vertexShader = shader.vertexShader
