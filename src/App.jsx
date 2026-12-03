@@ -74,7 +74,6 @@ import {
   TOTAL_PAGES,
   getEndingVideoForCharacter,
 } from "./utils/sceneConstants";
-import { createMoonFloorGeometries } from "./utils/moonFloorGeometry";
 import {
   addMiteredOutlineNormals,
   configureCoverTextures,
@@ -568,7 +567,7 @@ const Book = ({
 const BookSceneEnvironment = ({
   replayKey = 0,
   started = true,
-  bgColor = PAPER_SHEET_COLOR,
+  reversing = false,
   outlineEnabled = true,
   outlineThickness = 1,
   sketchWobble = 0.75,
@@ -579,6 +578,7 @@ const BookSceneEnvironment = ({
   ribbonOpacity = 1,
   ribbonColor = DEFAULT_PENCIL_COLOR,
   onFloorPencilComplete = null,
+  onSceneReverseComplete = null,
 }) => {
   const { scene } = useGLTF("/book_scene.glb");
   const paperTextures = useTexture(PAPER_TEXTURE_PATHS, configurePaperTextures);
@@ -591,8 +591,6 @@ const BookSceneEnvironment = ({
     flatOutlineGeometries,
     floorPencilMaterial,
     floorPencilUniforms,
-    moonStrokeMaterials,
-    moonTransition,
   } = useMemo(() => {
     const cloned = scene.clone(true);
     cloned.updateMatrixWorld(true);
@@ -609,8 +607,6 @@ const BookSceneEnvironment = ({
     const entries = [];
     const animatedMeshes = [];
     const extraGeometries = [];
-    const moonStrokeMats = [];
-    let moonTransitionData = null;
     const worldScale = new THREE.Vector3();
     const worldPos = new THREE.Vector3();
     const worldQuat = new THREE.Quaternion();
@@ -628,15 +624,6 @@ const BookSceneEnvironment = ({
           mesh.receiveShadow = false;
           continue;
         }
-        const { fillGeometry, solidDiskGeometry, outerStrokeGeometry, holes } =
-          createMoonFloorGeometries();
-        if (fillGeometry) {
-          extraGeometries.push(fillGeometry);
-          mesh.geometry = fillGeometry;
-        }
-        if (solidDiskGeometry) {
-          extraGeometries.push(solidDiskGeometry);
-        }
         mesh.castShadow = false;
         mesh.receiveShadow = true;
 
@@ -652,78 +639,20 @@ const BookSceneEnvironment = ({
         const objOrigin = worldPos.clone();
         const objRot = new THREE.Matrix3().setFromMatrix4(rotMat4);
 
-        const moonFillMat = createSceneSurfaceMaterial(
+        const carpetMat = createSceneSurfaceMaterial(
           THREE.FrontSide,
           paperTextures,
           SCENE_OBJECT_COLORS[objectName] ?? FLOOR_COLOR,
           objOrigin,
           objRot,
         );
-        mesh.material = moonFillMat;
-        surfaces.push({ objectName, material: moonFillMat });
-
-        const holeTransitionEntries = holes.map((hole) => {
-          extraGeometries.push(hole.geometry);
-          const holeMesh = new THREE.Mesh(hole.geometry, moonFillMat);
-          holeMesh.position.set(...hole.position);
-          holeMesh.scale.set(0.001, 1, 0.001);
-          holeMesh.visible = false;
-          holeMesh.castShadow = false;
-          holeMesh.receiveShadow = true;
-          holeMesh.raycast = noopRaycast;
-          mesh.add(holeMesh);
-
-          let strokeMesh = null;
-          let strokeMaterial = null;
-          if (hole.strokeGeometry) {
-            extraGeometries.push(hole.strokeGeometry);
-            strokeMaterial = new THREE.MeshBasicMaterial({
-              color: PAPER_SHEET_COLOR,
-              transparent: true,
-              opacity: 1,
-              side: THREE.DoubleSide,
-              toneMapped: false,
-              fog: false,
-              depthWrite: false,
-            });
-            moonStrokeMats.push(strokeMaterial);
-            strokeMesh = new THREE.Mesh(hole.strokeGeometry, strokeMaterial);
-            strokeMesh.position.y = 0.0005;
-            strokeMesh.castShadow = false;
-            strokeMesh.receiveShadow = false;
-            strokeMesh.raycast = noopRaycast;
-            mesh.add(strokeMesh);
-          }
-
-          return { holeMesh, strokeMesh, strokeMaterial };
-        });
-
-        if (outerStrokeGeometry) {
-          extraGeometries.push(outerStrokeGeometry);
-          const outerStrokeMaterial = new THREE.MeshBasicMaterial({
-            color: PAPER_SHEET_COLOR,
-            side: THREE.DoubleSide,
-            toneMapped: false,
-            fog: false,
-          });
-          moonStrokeMats.push(outerStrokeMaterial);
-          const outerStrokeMesh = new THREE.Mesh(
-            outerStrokeGeometry,
-            outerStrokeMaterial,
-          );
-          outerStrokeMesh.position.y = 0.0005;
-          outerStrokeMesh.castShadow = false;
-          outerStrokeMesh.receiveShadow = false;
-          outerStrokeMesh.raycast = noopRaycast;
-          mesh.add(outerStrokeMesh);
-        }
-
-        moonTransitionData = {
+        mesh.material = carpetMat;
+        surfaces.push({ objectName, material: carpetMat });
+        animatedMeshes.push({
           mesh,
-          fillGeometry,
-          solidDiskGeometry,
-          holes: holeTransitionEntries,
-        };
+          objectName,
+          baseScale: mesh.scale.clone(),
+        });
         continue;
       }
 
@@ -832,27 +761,33 @@ const BookSceneEnvironment = ({
       flatOutlineGeometries: extraGeometries,
       floorPencilMaterial: floorMat,
       floorPencilUniforms: sharedPencilUniforms,
-      moonStrokeMaterials: moonStrokeMats,
-      moonTransition: moonTransitionData,
     };
   }, [scene, paperTextures]);
 
+  const introTimelineCtrlRef = useRef(null);
+
   useGSAP(
-    () =>
-      createSceneIntroTimeline(
+    () => {
+      const ctrl = createSceneIntroTimeline(
         animEntries,
         floorPencilUniforms,
         started,
-        moonTransition,
         onFloorPencilComplete,
-      ),
+      );
+      introTimelineCtrlRef.current = ctrl;
+      return () => {
+        if (introTimelineCtrlRef.current === ctrl) {
+          introTimelineCtrlRef.current = null;
+        }
+        ctrl.cleanup();
+      };
+    },
     {
       dependencies: [
         animEntries,
         floorPencilUniforms,
         replayKey,
         started,
-        moonTransition,
         onFloorPencilComplete,
       ],
       revertOnUpdate: true,
@@ -860,11 +795,16 @@ const BookSceneEnvironment = ({
   );
 
   useEffect(() => {
+    if (!reversing) return;
+    introTimelineCtrlRef.current?.reverse({
+      delaySceneSeconds: 3.9,
+      onReverseComplete: onSceneReverseComplete,
+    });
+  }, [reversing, onSceneReverseComplete]);
+
+  useEffect(() => {
     return () => {
       floorPencilMaterial.dispose();
-      for (const strokeMat of moonStrokeMaterials) {
-        strokeMat.dispose();
-      }
       for (const extraGeo of flatOutlineGeometries) {
         extraGeo.dispose();
       }
@@ -880,14 +820,7 @@ const BookSceneEnvironment = ({
     outlineEntries,
     flatOutlineGeometries,
     floorPencilMaterial,
-    moonStrokeMaterials,
   ]);
-
-  useEffect(() => {
-    for (const strokeMat of moonStrokeMaterials) {
-      strokeMat.color.set(bgColor);
-    }
-  }, [moonStrokeMaterials, bgColor]);
 
   useEffect(() => {
     updateSceneSurfaceColors(surfaceEntries, SCENE_OBJECT_COLORS);
@@ -961,6 +894,7 @@ const AnimatedDroppingBook = ({
   replayKey,
   manualOpenKey,
   started = true,
+  reversing = false,
   opennessRef,
   showHtml,
   endingStage,
@@ -974,6 +908,9 @@ const AnimatedDroppingBook = ({
   onOpennessUiSync,
   onBookOpenChange,
   onBeginningLeftBehind,
+  onBeginningReenter,
+  onBookOutOfSightReset,
+  onReverseComplete,
   onAnimComplete,
 }) => {
   const groupRef = useRef(null);
@@ -990,9 +927,13 @@ const AnimatedDroppingBook = ({
     replayKey,
     manualOpenKey,
     started,
+    reversing,
     onOpennessUiSync,
     onBookOpenChange,
     onBeginningLeftBehind,
+    onBeginningReenter,
+    onBookOutOfSightReset,
+    onReverseComplete,
     onAnimComplete,
   });
 
@@ -1023,7 +964,7 @@ const SVG_HTML_DISTANCE_FACTOR = 10;
  * camera ray so it stays fixed in 3D world space and gets left behind outside/behind
  * the camera frustum as the camera descends toward the falling book.
  */
-const BeginningSceneHtml = memo(() => {
+const BeginningSceneHtml = memo(({ started, reversing, replayKey }) => {
   const { camera, size } = useThree();
 
   const { position, quaternion, scale } = useMemo(() => {
@@ -1067,7 +1008,13 @@ const BeginningSceneHtml = memo(() => {
           pointerEvents: "none",
         }}
       >
-        <BeginningScene width={size.width} height={size.height} />
+        <BeginningScene
+          width={size.width}
+          height={size.height}
+          started={started}
+          reversing={reversing}
+          replayKey={replayKey}
+        />
       </Html>
     </group>
   );
@@ -1131,6 +1078,8 @@ const App = () => {
 
   const opennessRef = useRef(0);
   const [isBookOpen, setIsBookOpen] = useState(false);
+  const [isReversing, setIsReversing] = useState(false);
+  const reverseDoneFlagsRef = useRef({ physics: false, scene: false });
   const [isFloorPencilComplete, setIsFloorPencilComplete] = useState(false);
   const [isOrbitActive, setIsOrbitActive] = useState(false);
   const orbitEndTimerRef = useRef(null);
@@ -1198,7 +1147,7 @@ const App = () => {
       ? endingTimerState.stage
       : "linger";
 
-  const isEndingPlaying = currentEndingStage === "video";
+  const isEndingPlaying = currentEndingStage === "video" && !isReversing;
 
   const triggerReplay = useCallback(({ resetStory = false } = {}) => {
     if (resetStory) {
@@ -1209,6 +1158,8 @@ const App = () => {
       openCtrlRef.current?.updateDisplay();
     }
     opennessRef.current = 0;
+    reverseDoneFlagsRef.current = { physics: false, scene: false };
+    setIsReversing(false);
     setIsBookOpen(false);
     setIsFloorPencilComplete(false);
     setShowBeginningOverlay(true);
@@ -1226,8 +1177,39 @@ const App = () => {
   }, [triggerReplay]);
 
   const handleEndingComplete = useCallback(() => {
-    triggerReplay({ resetStory: true });
-  }, [triggerReplay]);
+    reverseDoneFlagsRef.current = { physics: false, scene: false };
+    setIsReversing(true);
+  }, []);
+
+  const handleBookOutOfSightReset = useCallback(() => {
+    useStoryStore.getState().resetRows();
+    setIsBookOpen(false);
+  }, []);
+
+  const markReverseSettledPart = useCallback(
+    (part) => {
+      reverseDoneFlagsRef.current[part] = true;
+      if (
+        reverseDoneFlagsRef.current.physics &&
+        reverseDoneFlagsRef.current.scene
+      ) {
+        triggerReplay({ resetStory: true });
+      }
+    },
+    [triggerReplay],
+  );
+
+  const handleReverseComplete = useCallback(() => {
+    markReverseSettledPart("physics");
+  }, [markReverseSettledPart]);
+
+  const handleSceneReverseComplete = useCallback(() => {
+    markReverseSettledPart("scene");
+  }, [markReverseSettledPart]);
+
+  const handleBeginningReenter = useCallback(() => {
+    setShowBeginningOverlay(true);
+  }, []);
 
   const handleOrbitStart = useCallback(() => {
     if (orbitEndTimerRef.current) {
@@ -1462,7 +1444,8 @@ const App = () => {
     (params.isIntroStarted &&
       (!params.isAnimComplete || !isFloorPencilComplete)) ||
     isOrbitActive ||
-    isEndingPlaying;
+    isEndingPlaying ||
+    isReversing;
 
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
   const radialBlurLayers =
@@ -1505,7 +1488,9 @@ const App = () => {
         style={{ background: params.bgColor }}
       >
         <SceneController
-          shadowAnimated={params.isIntroStarted && !params.isAnimComplete}
+          shadowAnimated={
+            (params.isIntroStarted && !params.isAnimComplete) || isReversing
+          }
           shadowTriggerKey={
             params.manualOpenKey +
             params.replayKey +
@@ -1564,17 +1549,19 @@ const App = () => {
           <BookSceneEnvironment
             replayKey={params.replayKey}
             started={params.isIntroStarted}
-            bgColor={params.bgColor}
+            reversing={isReversing}
             outlineEnabled={params.outlineEnabled}
             outlineThickness={params.outlineThickness}
             sketchWobble={params.sketchWobble}
             outlineColor={params.outlineColor}
             onFloorPencilComplete={handleFloorPencilComplete}
+            onSceneReverseComplete={handleSceneReverseComplete}
           />
           <AnimatedDroppingBook
             replayKey={params.replayKey}
             manualOpenKey={params.manualOpenKey}
             started={params.isIntroStarted}
+            reversing={isReversing}
             opennessRef={opennessRef}
             showHtml={isBookOpen}
             endingStage={currentEndingStage}
@@ -1588,10 +1575,17 @@ const App = () => {
             onOpennessUiSync={handleOpennessUiSync}
             onBookOpenChange={handleBookOpenChange}
             onBeginningLeftBehind={handleBeginningLeftBehind}
+            onBeginningReenter={handleBeginningReenter}
+            onBookOutOfSightReset={handleBookOutOfSightReset}
+            onReverseComplete={handleReverseComplete}
             onAnimComplete={handleAnimComplete}
           />
-          {showBeginningOverlay && !params.isAnimComplete && (
-            <BeginningSceneHtml />
+          {showBeginningOverlay && (
+            <BeginningSceneHtml
+              started={params.isIntroStarted}
+              reversing={isReversing}
+              replayKey={params.replayKey}
+            />
           )}
         </Suspense>
       </Canvas>

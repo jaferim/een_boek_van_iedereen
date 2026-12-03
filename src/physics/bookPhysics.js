@@ -82,9 +82,13 @@ export const useBookDropPhysics = ({
   replayKey,
   manualOpenKey,
   started = true,
+  reversing = false,
   onOpennessUiSync,
   onBookOpenChange,
   onBeginningLeftBehind,
+  onBeginningReenter,
+  onBookOutOfSightReset,
+  onReverseComplete,
   onAnimComplete,
 }) => {
   const { camera, controls, invalidate } = useThree();
@@ -92,6 +96,19 @@ export const useBookDropPhysics = ({
   const tempBodyQuatRef = useRef(new THREE.Quaternion());
   const tempTiltQuatRef = useRef(new THREE.Quaternion());
   const identityQuatRef = useRef(new THREE.Quaternion());
+  const callbacksRef = useRef({
+    onBeginningReenter,
+    onBookOutOfSightReset,
+    onReverseComplete,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onBeginningReenter,
+      onBookOutOfSightReset,
+      onReverseComplete,
+    };
+  }, [onBeginningReenter, onBookOutOfSightReset, onReverseComplete]);
 
   useGSAP(
     (context) => {
@@ -103,6 +120,8 @@ export const useBookDropPhysics = ({
       onOpennessUiSync?.(0);
 
       if (groupRef.current) {
+        groupRef.current.visible = true;
+        groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
         groupRef.current.position.set(
           BOOK_POSITION[0],
           BOOK_POSITION[1] + BOOK_DROP_HEIGHT,
@@ -173,6 +192,7 @@ export const useBookDropPhysics = ({
         lastReportedOpen: 0,
         tl: null,
         openTween: null,
+        startReverse: null,
       };
       simRef.current = sim;
 
@@ -198,7 +218,8 @@ export const useBookDropPhysics = ({
         SVG_HTML_DISTANCE,
       );
       let leftBeginningBehind = false;
-      const camCloseDist = camCloseOffset.length();
+      let reenteredBeginning = false;
+      let camCloseDist = camCloseOffset.length();
       let camStartDist = CAMERA_OVERHEAD_VECTOR.distanceTo(CAMERA_TARGET_VECTOR);
       const camProxy = { t: 0 };
       const openProxy = { t: 0 };
@@ -253,6 +274,7 @@ export const useBookDropPhysics = ({
       sim.tl = tl;
       tl.call(
         () => {
+          if (tl.reversed()) return;
           sim.dropped = true;
           bookBody.type = CANNON.Body.DYNAMIC;
           bookBody.mass = 1.6;
@@ -269,6 +291,7 @@ export const useBookDropPhysics = ({
           duration: CAMERA_FOLLOW_DURATION,
           ease: "power3.inOut",
           onStart: () => {
+            if (tl.reversed()) return;
             camStartOffset.copy(camera.position).sub(CAMERA_TARGET_VECTOR);
             camStartDist = Math.max(0.05, camStartOffset.length());
             camStartDir.copy(camStartOffset).divideScalar(camStartDist);
@@ -290,16 +313,26 @@ export const useBookDropPhysics = ({
             } else {
               camera.lookAt(CAMERA_TARGET_VECTOR);
             }
-            if (!leftBeginningBehind && onBeginningLeftBehind) {
+            if (!tl.reversed()) {
+              if (!leftBeginningBehind && onBeginningLeftBehind) {
+                camForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+                toSvgPlane.copy(svgPlanePos).sub(camera.position);
+                if (toSvgPlane.dot(camForward) < -0.05) {
+                  leftBeginningBehind = true;
+                  onBeginningLeftBehind();
+                }
+              }
+            } else if (!reenteredBeginning && camProxy.t < 0.065) {
               camForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
               toSvgPlane.copy(svgPlanePos).sub(camera.position);
-              if (toSvgPlane.dot(camForward) < -0.05) {
-                leftBeginningBehind = true;
-                onBeginningLeftBehind();
+              if (toSvgPlane.dot(camForward) > 0.05) {
+                reenteredBeginning = true;
+                callbacksRef.current.onBeginningReenter?.();
               }
             }
           },
           onComplete: () => {
+            if (tl.reversed()) return;
             setCameraPose(
               camera,
               controls,
@@ -312,6 +345,86 @@ export const useBookDropPhysics = ({
         },
         CAMERA_ZOOM_DELAY,
       );
+
+      sim.startReverse = () => {
+        reenteredBeginning = false;
+        sim.openTween?.kill();
+        sim.bookSettled = true;
+
+        // Ensure endpoints match current overhead -> current camera pose before reversing
+        camStartOffset.copy(CAMERA_OVERHEAD_VECTOR).sub(CAMERA_TARGET_VECTOR);
+        camStartDist = Math.max(0.05, camStartOffset.length());
+        camStartDir.copy(camStartOffset).divideScalar(camStartDist);
+
+        camCloseOffset.copy(camera.position).sub(CAMERA_TARGET_VECTOR);
+        camCloseDist = Math.max(0.05, camCloseOffset.length());
+        camCloseDir.copy(camCloseOffset).divideScalar(camCloseDist);
+
+        const scaleProxy = { s: 1 };
+        const bookScaleTween = gsap.to(scaleProxy, {
+          s: 0,
+          duration: 0.47,
+          delay: 4.08,
+          ease: "back.in(1.4)",
+          onUpdate: () => {
+            if (groupRef.current) {
+              groupRef.current.scale.setScalar(
+                Math.max(0, scaleProxy.s) * BOOK_TABLE_SCALE,
+              );
+            }
+          },
+          onComplete: () => {
+            if (groupRef.current) {
+              groupRef.current.visible = false;
+              groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
+            }
+            if (opennessRef) {
+              opennessRef.current = 0;
+            }
+            opennessApplyRef?.current?.(0);
+            onOpennessUiSync?.(0);
+            callbacksRef.current.onBookOutOfSightReset?.();
+          },
+        });
+
+        tl.eventCallback("onReverseComplete", () => {
+          setCameraPose(
+            camera,
+            controls,
+            CAMERA_OVERHEAD_VECTOR,
+            CAMERA_TARGET_VECTOR,
+          );
+          if (!reenteredBeginning) {
+            reenteredBeginning = true;
+            callbacksRef.current.onBeginningReenter?.();
+          }
+          if (groupRef.current) {
+            groupRef.current.visible = true;
+            groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
+            groupRef.current.position.set(
+              BOOK_POSITION[0],
+              BOOK_POSITION[1] + BOOK_DROP_HEIGHT,
+              BOOK_POSITION[2],
+            );
+            groupRef.current.quaternion
+              .copy(BOOK_DROP_INIT_TILT)
+              .multiply(BOOK_BASE_QUAT);
+          }
+          callbacksRef.current.onReverseComplete?.();
+        });
+
+        tl.progress(1, true).timeScale(0.8).reverse();
+
+        return () => {
+          bookScaleTween.kill();
+          tl.timeScale(1);
+          tl.eventCallback("onReverseComplete", null);
+          if (groupRef.current) {
+            groupRef.current.visible = true;
+            groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
+          }
+        };
+      };
 
       const stepPhysics = (_time, deltaMs) => {
         const group = groupRef.current;
@@ -368,6 +481,13 @@ export const useBookDropPhysics = ({
     },
     { dependencies: [replayKey, started], revertOnUpdate: true },
   );
+
+  useEffect(() => {
+    if (!reversing) return undefined;
+    const sim = simRef.current;
+    if (!sim?.startReverse) return undefined;
+    return sim.startReverse();
+  }, [reversing]);
 
   useEffect(() => {
     if (manualOpenKey === 0) return;

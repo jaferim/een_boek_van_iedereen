@@ -444,38 +444,6 @@ const FURNITURE_AND_PLANT_ORDER = [
   "geometry_0",
 ];
 
-const resetMoonToInitial = (moonTransition) => {
-  if (!moonTransition) return;
-  const { mesh, fillGeometry, holes } = moonTransition;
-  if (fillGeometry) {
-    mesh.geometry = fillGeometry;
-  }
-  for (const hole of holes) {
-    hole.holeMesh.visible = false;
-    hole.holeMesh.scale.set(0.001, 1, 0.001);
-    if (hole.strokeMesh) hole.strokeMesh.visible = true;
-    if (hole.strokeMaterial) hole.strokeMaterial.opacity = 1;
-  }
-};
-
-const finalizeMoonToCarpet = (moonTransition) => {
-  if (!moonTransition) return;
-  const { mesh, solidDiskGeometry, holes } = moonTransition;
-  if (solidDiskGeometry) {
-    mesh.geometry = solidDiskGeometry;
-  }
-  for (const hole of holes) {
-    hole.holeMesh.visible = false;
-    hole.holeMesh.scale.set(1.02, 1, 1.02);
-    if (hole.strokeMesh) hole.strokeMesh.visible = false;
-    if (hole.strokeMaterial) hole.strokeMaterial.opacity = 0;
-  }
-};
-
-/**
- * Builds the GSAP intro timeline morphing the floor moon into the solid carpet,
- * scaling furniture/plants in before the book drops, then popping the table into place.
- */
 export const syncRendererShadows = (gl, shadowAnimated, forceUpdate) => {
   if (!gl?.shadowMap) return;
   gl.shadowMap.autoUpdate = shadowAnimated;
@@ -491,8 +459,7 @@ export const syncRendererShadows = (gl, shadowAnimated, forceUpdate) => {
  */
 export const createSpreadVideoGeometry = () => {
   const openX = PAGE_DEPTH / 2 + 0.001;
-  const openZ =
-    PAGE_DEPTH / 2 + 0.002 + (22 * PAGE_DEPTH * 0.9);
+  const openZ = PAGE_DEPTH / 2 + 0.002 + 22 * PAGE_DEPTH * 0.9;
   const readRise = 0.06;
   const lift = PAGE_DEPTH / 2 + 0.004;
   const cosR = Math.cos(readRise);
@@ -514,32 +481,52 @@ export const createSpreadVideoGeometry = () => {
   const uRs = (rsX - loX) / totalWidth;
 
   const positions = new Float32Array([
-    loX, -halfH, loZ,
-    lsX, -halfH, lsZ,
-    rsX, -halfH, rsZ,
-    roX, -halfH, roZ,
-    loX, halfH, loZ,
-    lsX, halfH, lsZ,
-    rsX, halfH, rsZ,
-    roX, halfH, roZ,
+    loX,
+    -halfH,
+    loZ,
+    lsX,
+    -halfH,
+    lsZ,
+    rsX,
+    -halfH,
+    rsZ,
+    roX,
+    -halfH,
+    roZ,
+    loX,
+    halfH,
+    loZ,
+    lsX,
+    halfH,
+    lsZ,
+    rsX,
+    halfH,
+    rsZ,
+    roX,
+    halfH,
+    roZ,
   ]);
 
   const uvs = new Float32Array([
-    0, 0,
-    uLs, 0,
-    uRs, 0,
-    1, 0,
-    0, 1,
-    uLs, 1,
-    uRs, 1,
-    1, 1,
+    0,
+    0,
+    uLs,
+    0,
+    uRs,
+    0,
+    1,
+    0,
+    0,
+    1,
+    uLs,
+    1,
+    uRs,
+    1,
+    1,
+    1,
   ]);
 
-  const indices = [
-    0, 1, 5, 0, 5, 4,
-    1, 2, 6, 1, 6, 5,
-    2, 3, 7, 2, 7, 6,
-  ];
+  const indices = [0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6];
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
@@ -574,16 +561,53 @@ export const markTextureNeedsUpdate = (texture) => {
   texture.needsUpdate = true;
 };
 
+const scheduleMeshScaleIn = (
+  timeline,
+  entry,
+  { startTime, duration, ease },
+) => {
+  const proxy = { s: 0 };
+  timeline.to(
+    proxy,
+    {
+      s: 1,
+      duration,
+      ease,
+      onStart: () => {
+        entry.mesh.visible = true;
+      },
+      onUpdate: () => {
+        entry.mesh.scale
+          .copy(entry.baseScale)
+          .multiplyScalar(Math.max(0, proxy.s));
+      },
+      onComplete: () => {
+        entry.mesh.scale.copy(entry.baseScale);
+      },
+      onReverseComplete: () => {
+        entry.mesh.visible = false;
+        entry.mesh.scale.set(0, 0, 0);
+      },
+    },
+    startTime,
+  );
+};
+
+/**
+ * Builds the GSAP intro timeline scaling furniture/plants in before the book
+ * drops, then popping the table and carpet into place and animating floor pencil lines.
+ * Returns `{ reverse, cleanup }` so the exact timeline can play backward via `reverse()`.
+ */
 export const createSceneIntroTimeline = (
   animEntries,
   floorPencilUniforms,
   started = true,
-  moonTransition = null,
   onFloorPencilComplete = null,
 ) => {
+  const carpetEntry = animEntries.find((e) => e.objectName === "Circle.001");
   const tableEntry = animEntries.find((e) => e.objectName === "Circle");
   const propEntries = animEntries
-    .filter((e) => e.objectName !== "Circle")
+    .filter((e) => e.objectName !== "Circle" && e.objectName !== "Circle.001")
     .sort((a, b) => {
       const ia = FURNITURE_AND_PLANT_ORDER.indexOf(a.objectName);
       const ib = FURNITURE_AND_PLANT_ORDER.indexOf(b.objectName);
@@ -599,65 +623,20 @@ export const createSceneIntroTimeline = (
     floorPencilUniforms.uDrawProgress.value = 0;
   }
 
-  resetMoonToInitial(moonTransition);
-
   if (!started) {
-    return () => {};
+    return {
+      reverse: () => {},
+      cleanup: () => {},
+    };
   }
 
-  const tl = gsap.timeline();
-
-  if (moonTransition) {
-    const holeCount = Math.max(1, moonTransition.holes.length);
-    const fillDuration = 1.0;
-    const strokeDuration = 0.75;
-    const moonTotalDuration = 1.85;
-    const staggerSpan = Math.max(0, moonTotalDuration - fillDuration);
-    const holeStagger = holeCount > 1 ? staggerSpan / (holeCount - 1) : 0;
-
-    moonTransition.holes.forEach((hole, idx) => {
-      const startAt = idx * holeStagger;
-      const holeProxy = { s: 0.001 };
-      tl.to(
-        holeProxy,
-        {
-          s: 1.02,
-          duration: fillDuration,
-          ease: "power2.out",
-          onStart: () => {
-            hole.holeMesh.visible = true;
-          },
-          onUpdate: () => {
-            hole.holeMesh.scale.set(holeProxy.s, 1, holeProxy.s);
-          },
-        },
-        startAt,
-      );
-      if (hole.strokeMaterial) {
-        tl.to(
-          hole.strokeMaterial,
-          {
-            opacity: 0,
-            duration: strokeDuration,
-            ease: "power2.out",
-            onComplete: () => {
-              if (hole.strokeMesh) hole.strokeMesh.visible = false;
-            },
-          },
-          startAt,
-        );
-      }
-    });
-
-    tl.call(
-      () => finalizeMoonToCarpet(moonTransition),
-      null,
-      moonTotalDuration,
-    );
-  }
+  const sceneTl = gsap.timeline();
+  const pencilTl = gsap.timeline();
+  let reverseDelayCall = null;
+  let pencilReverseDelayCall = null;
 
   if (floorPencilUniforms?.uDrawProgress) {
-    tl.to(
+    pencilTl.to(
       floorPencilUniforms.uDrawProgress,
       {
         value: 1,
@@ -674,56 +653,52 @@ export const createSceneIntroTimeline = (
   }
 
   propEntries.forEach((entry, idx) => {
-    const proxy = { s: 0 };
-    tl.to(
-      proxy,
-      {
-        s: 1,
-        duration: 0.85,
-        ease: "back.out(1.7)",
-        onStart: () => {
-          entry.mesh.visible = true;
-        },
-        onUpdate: () => {
-          entry.mesh.scale
-            .copy(entry.baseScale)
-            .multiplyScalar(Math.max(0, proxy.s));
-        },
-        onComplete: () => {
-          entry.mesh.scale.copy(entry.baseScale);
-        },
-      },
-      1.75 + idx * 0.26,
-    );
+    scheduleMeshScaleIn(sceneTl, entry, {
+      startTime: 1.8 + idx * 0.26,
+      duration: 0.85,
+      ease: "back.out(1.7)",
+    });
   });
 
   if (tableEntry) {
-    const tableProxy = { s: 0 };
-    tl.to(
-      tableProxy,
-      {
-        s: 1,
-        duration: 0.75,
-        ease: "back.out(1.4)",
-        onStart: () => {
-          tableEntry.mesh.visible = true;
-        },
-        onUpdate: () => {
-          tableEntry.mesh.scale
-            .copy(tableEntry.baseScale)
-            .multiplyScalar(Math.max(0, tableProxy.s));
-        },
-        onComplete: () => {
-          tableEntry.mesh.scale.copy(tableEntry.baseScale);
-        },
-      },
-      2.6,
-    );
+    scheduleMeshScaleIn(sceneTl, tableEntry, {
+      startTime: 2.6,
+      duration: 0.75,
+      ease: "back.out(1.4)",
+    });
   }
 
-  return () => {
-    tl.kill();
-    finalizeMoonToCarpet(moonTransition);
+  if (carpetEntry) {
+    scheduleMeshScaleIn(sceneTl, carpetEntry, {
+      startTime: 2,
+      duration: 0.75,
+      ease: "power2.out",
+    });
+  }
+
+  const reverse = ({ delaySceneSeconds = 3.9, onReverseComplete } = {}) => {
+    reverseDelayCall?.kill();
+    pencilReverseDelayCall?.kill();
+    pencilReverseDelayCall = gsap.delayedCall(2.2, () => {
+      pencilReverseDelayCall = null;
+      pencilTl.timeScale(4.0).reverse();
+    });
+    reverseDelayCall = gsap.delayedCall(delaySceneSeconds, () => {
+      reverseDelayCall = null;
+      sceneTl.eventCallback("onReverseComplete", () => {
+        onReverseComplete?.();
+      });
+      sceneTl.timeScale(1.6).reverse();
+    });
+  };
+
+  const cleanup = () => {
+    reverseDelayCall?.kill();
+    reverseDelayCall = null;
+    pencilReverseDelayCall?.kill();
+    pencilReverseDelayCall = null;
+    sceneTl.kill();
+    pencilTl.kill();
     if (floorPencilUniforms?.uDrawProgress) {
       floorPencilUniforms.uDrawProgress.value = 1;
     }
@@ -732,4 +707,6 @@ export const createSceneIntroTimeline = (
       entry.mesh.scale.copy(entry.baseScale);
     }
   };
+
+  return { reverse, cleanup };
 };
