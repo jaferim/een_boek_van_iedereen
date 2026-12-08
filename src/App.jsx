@@ -17,6 +17,7 @@ import * as THREE from "three";
 import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { BookEndingSpread } from "./Components/BookEndingSpread";
 import { BookSpreadHtml } from "./Components/BookSpreadHtml";
+import { Booklet } from "./Components/Booklet";
 import { CalibrationOverlay } from "./Components/CalibrationOverlay";
 import { CameraPreviewHud } from "./Components/CameraPreviewHud";
 import BeginningScene from "./Components/svgs/BeginningScene";
@@ -43,6 +44,7 @@ import storyData from "./utils/data";
 import {
   BEGINNING_SCENE_LINGER,
   BOOK_TABLE_SCALE,
+  CAMERA_CLOSE_VECTOR,
   CAMERA_OVERHEAD_VECTOR,
   CAMERA_TARGET,
   CAMERA_TARGET_VECTOR,
@@ -725,7 +727,10 @@ const BookSceneEnvironment = ({
           polygonOffsetFactor: -2,
           polygonOffsetUnits: -2,
         });
-        const shadowCatcher = new THREE.Mesh(shadowCatcherGeo, shadowCatcherMat);
+        const shadowCatcher = new THREE.Mesh(
+          shadowCatcherGeo,
+          shadowCatcherMat,
+        );
         shadowCatcher.position.set(0, 0.2195, 0);
         shadowCatcher.rotation.x = -Math.PI / 2;
         shadowCatcher.receiveShadow = true;
@@ -862,7 +867,7 @@ const BookSceneEnvironment = ({
       let lastInvalidateAt = 0;
       const tween = gsap.to(waveProxy, {
         phase: waveProxy.phase + Math.PI * 2,
-        duration: 88,
+        duration: 400,
         repeat: -1,
         ease: "none",
         onUpdate: () => {
@@ -1246,6 +1251,7 @@ const CENTER_SPOT_TARGET_POS = [-0.06, 0, -0.27];
 const CENTER_SPOT_HEIGHT = 3.5;
 const CENTER_SPOT_ANGLE = 0.27;
 const CENTER_SPOT_DEFAULT_INTENSITY = 0;
+const SHOW_BOOKLET_ONLY = true;
 
 /**
  * Orients a Three.js RectAreaLight so its local -Z emission axis aims at `target`.
@@ -1796,14 +1802,17 @@ const App = () => {
   );
 
   const isCameraScripted =
-    (params.isIntroStarted && !params.isAnimComplete) || isReversing;
+    !SHOW_BOOKLET_ONLY &&
+    ((params.isIntroStarted && !params.isAnimComplete) || isReversing);
 
   const isRenderingActive =
     isCameraScripted || isOrbitActive || isEndingPlaying;
 
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
   const radialBlurLayers =
-    params.radialBlurEnabled && params.radialBlurAmount > 0
+    !SHOW_BOOKLET_ONLY &&
+    params.radialBlurEnabled &&
+    params.radialBlurAmount > 0
       ? [
           {
             blur: Math.round((params.radialBlurAmount / 3) * 10) / 10,
@@ -1842,7 +1851,15 @@ const App = () => {
         dpr={[1, 1.5]}
         shadows
         gl={{ powerPreference: "high-performance", antialias: true }}
-        camera={{ position: DEFAULT_CAMERA_POSITION }}
+        camera={{
+          position: SHOW_BOOKLET_ONLY
+            ? [
+                CAMERA_CLOSE_VECTOR.x,
+                CAMERA_CLOSE_VECTOR.y,
+                CAMERA_CLOSE_VECTOR.z,
+              ]
+            : DEFAULT_CAMERA_POSITION,
+        }}
         style={{ background: "transparent" }}
       >
         <BackgroundTransition
@@ -1909,66 +1926,74 @@ const App = () => {
 
         <OrbitControls
           makeDefault
-          enabled={params.orbitEnabled && !isCameraScripted}
+          enabled={
+            SHOW_BOOKLET_ONLY || (params.orbitEnabled && !isCameraScripted)
+          }
           target={CAMERA_TARGET}
           onStart={handleOrbitStart}
           onEnd={handleOrbitEnd}
         />
 
         <Suspense fallback={null}>
-          <BookSceneEnvironment
-            replayKey={params.replayKey}
-            started={params.isIntroStarted}
-            reversing={isReversing}
-            isAnimComplete={params.isAnimComplete}
-            isOrbitActive={isOrbitActive}
-            outlineEnabled={params.outlineEnabled}
-            outlineThickness={params.outlineThickness}
-            sketchWobble={params.sketchWobble}
-            outlineColor={params.outlineColor}
-            ribbonColor={DEFAULT_PENCIL_COLOR}
-            ribbonOpacity={0.7}
-            objectColors={{
-              "Material-Purple": params.purpleColor,
-              "Material-Green": params.greenColor,
-              "Material-Blue": params.blueColor,
-              "Material-Yellow": params.yellowColor,
-              "Material-Red": params.redColor,
-              Rug: params.rugColor,
-            }}
-            tableColor={winningTableColor}
-            rugWidth={params.rugWidth}
-            onSceneReverseComplete={handleSceneReverseComplete}
-          />
-          <AnimatedDroppingBook
-            replayKey={params.replayKey}
-            manualOpenKey={params.manualOpenKey}
-            started={params.isIntroStarted}
-            reversing={isReversing}
-            opennessRef={opennessRef}
-            showHtml={isBookOpen}
-            endingStage={currentEndingStage}
-            endingVideoSrc={endingVideoSrc}
-            onEndingComplete={handleEndingComplete}
-            coverColor={params.coverColor}
-            outlineEnabled={params.outlineEnabled}
-            outlineThickness={params.outlineThickness}
-            sketchWobble={params.sketchWobble}
-            outlineColor={params.outlineColor}
-            onOpennessUiSync={handleOpennessUiSync}
-            onBookOpenChange={handleBookOpenChange}
-            onBeginningLeftBehind={handleBeginningLeftBehind}
-            onBeginningReenter={handleBeginningReenter}
-            onBookOutOfSightReset={handleBookOutOfSightReset}
-            onReverseComplete={handleReverseComplete}
-            onAnimComplete={handleAnimComplete}
-          />
-          {showBeginningOverlay && (
-            <BeginningSceneHtml
-              started={params.isIntroStarted}
-              reversing={isReversing}
-              replayKey={params.replayKey}
-            />
+          {SHOW_BOOKLET_ONLY ? (
+            <Booklet openness={0.06} />
+          ) : (
+            <>
+              <BookSceneEnvironment
+                replayKey={params.replayKey}
+                started={params.isIntroStarted}
+                reversing={isReversing}
+                isAnimComplete={params.isAnimComplete}
+                isOrbitActive={isOrbitActive}
+                outlineEnabled={params.outlineEnabled}
+                outlineThickness={params.outlineThickness}
+                sketchWobble={params.sketchWobble}
+                outlineColor={params.outlineColor}
+                ribbonColor={DEFAULT_PENCIL_COLOR}
+                ribbonOpacity={0.7}
+                objectColors={{
+                  "Material-Purple": params.purpleColor,
+                  "Material-Green": params.greenColor,
+                  "Material-Blue": params.blueColor,
+                  "Material-Yellow": params.yellowColor,
+                  "Material-Red": params.redColor,
+                  Rug: params.rugColor,
+                }}
+                tableColor={winningTableColor}
+                rugWidth={params.rugWidth}
+                onSceneReverseComplete={handleSceneReverseComplete}
+              />
+              <AnimatedDroppingBook
+                replayKey={params.replayKey}
+                manualOpenKey={params.manualOpenKey}
+                started={params.isIntroStarted}
+                reversing={isReversing}
+                opennessRef={opennessRef}
+                showHtml={isBookOpen}
+                endingStage={currentEndingStage}
+                endingVideoSrc={endingVideoSrc}
+                onEndingComplete={handleEndingComplete}
+                coverColor={params.coverColor}
+                outlineEnabled={params.outlineEnabled}
+                outlineThickness={params.outlineThickness}
+                sketchWobble={params.sketchWobble}
+                outlineColor={params.outlineColor}
+                onOpennessUiSync={handleOpennessUiSync}
+                onBookOpenChange={handleBookOpenChange}
+                onBeginningLeftBehind={handleBeginningLeftBehind}
+                onBeginningReenter={handleBeginningReenter}
+                onBookOutOfSightReset={handleBookOutOfSightReset}
+                onReverseComplete={handleReverseComplete}
+                onAnimComplete={handleAnimComplete}
+              />
+              {showBeginningOverlay && (
+                <BeginningSceneHtml
+                  started={params.isIntroStarted}
+                  reversing={isReversing}
+                  replayKey={params.replayKey}
+                />
+              )}
+            </>
           )}
         </Suspense>
       </Canvas>
