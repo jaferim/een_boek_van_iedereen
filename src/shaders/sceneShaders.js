@@ -754,6 +754,263 @@ export const updateSceneSurfaceColors = (surfaceEntries, objectColors) => {
   }
 };
 
+const PAINTERLY_RAMP_POSITIONS = [0.0, 0.045, 0.1, 0.34, 0.5, 0.66];
+
+const makePainterlyRamp = (hexColors) =>
+  PAINTERLY_RAMP_POSITIONS.map((pos, index) => ({
+    pos,
+    color: hexColors[index],
+  }));
+
+export const PURPLE_PAINTERLY_RAMP = makePainterlyRamp([
+  "#523047",
+  "#683d5a",
+  "#824e71",
+  "#9c6088",
+  "#b0799e",
+  "#c292b2",
+]);
+
+export const PAINTERLY_MATERIAL_RAMPS = {
+  "Material-Purple": PURPLE_PAINTERLY_RAMP,
+  "Material-Green": makePainterlyRamp([
+    "#233b2f",
+    "#355444",
+    "#476a59",
+    "#597869",
+    "#698778",
+    "#7a9788",
+  ]),
+  "Material-Blue": makePainterlyRamp([
+    "#203f6a",
+    "#335483",
+    "#456896",
+    "#5878a1",
+    "#6b88ac",
+    "#7e98b7",
+  ]),
+  "Material-Yellow": makePainterlyRamp([
+    "#4c3e19",
+    "#655526",
+    "#7e6c37",
+    "#907e4c",
+    "#9e8e60",
+    "#aca076",
+  ]),
+  "Material-Red": makePainterlyRamp([
+    "#42171c",
+    "#562126",
+    "#6a2b31",
+    "#7e3d41",
+    "#905356",
+    "#a16a6d",
+  ]),
+};
+
+const DEFAULT_BBOX_MIN = new THREE.Vector3(-0.5, -0.5, -0.5);
+const DEFAULT_BBOX_SIZE = new THREE.Vector3(1, 1, 1);
+
+/**
+ * Recreates the Blender Painterly shader pipeline in Three.js/WebGL:
+ * Texture Coordinate (Generated + Object) -> 2D Gabor -> Vector Subtract/Scale/Add
+ * -> 3D Voronoi F1 Position -> Principled BSDF Normal -> Shader to RGB -> 6-stop Color Ramp
+ * -> Painterly Fresnel Rim.
+ */
+export const createPainterlySceneMaterial = ({
+  side = THREE.DoubleSide,
+  bboxMin = DEFAULT_BBOX_MIN,
+  bboxSize = DEFAULT_BBOX_SIZE,
+  rampStops = PURPLE_PAINTERLY_RAMP,
+  normalBlend = 0.78,
+  rimStrength = 0.05,
+} = {}) => {
+  const material = new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    roughness: 0.85,
+    metalness: 0,
+    envMapIntensity: 0,
+    side,
+    fog: true,
+  });
+
+  const rampColors = Array.from({ length: 6 }, (_, i) =>
+    new THREE.Color((rampStops[i] ?? rampStops[rampStops.length - 1]).color),
+  );
+  const rampPositions = Array.from(
+    { length: 6 },
+    (_, i) => (rampStops[i] ?? rampStops[rampStops.length - 1]).pos,
+  );
+
+  material.customProgramCacheKey = () => "painterly-voronoi-gabor-v7";
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uBBoxMin = { value: bboxMin.clone() };
+    shader.uniforms.uBBoxSize = {
+      value: new THREE.Vector3(
+        Math.max(bboxSize.x, 1e-4),
+        Math.max(bboxSize.y, 1e-4),
+        Math.max(bboxSize.z, 1e-4),
+      ),
+    };
+    shader.uniforms.uGaborScale = { value: 2.6 };
+    shader.uniforms.uGaborFrequency = { value: 4.0 };
+    shader.uniforms.uGaborOrientation = { value: (128.0 * Math.PI) / 180.0 };
+    shader.uniforms.uGaborOffsetSub = {
+      value: new THREE.Vector3(0.02, -0.68, 0.32),
+    };
+    shader.uniforms.uGaborOffsetScale = { value: 0.9 };
+    shader.uniforms.uVoronoiScale = { value: 1.8 };
+    shader.uniforms.uVoronoiRandomness = { value: 1.0 };
+    shader.uniforms.uNormalBlend = { value: normalBlend };
+    shader.uniforms.uRimStrength = { value: rimStrength };
+    shader.uniforms.uRampColors = { value: rampColors };
+    shader.uniforms.uRampPositions = { value: rampPositions };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `
+        #include <common>
+        varying vec3 vPainterlyLocalPos;
+        `,
+      )
+      .replace(
+        "#include <project_vertex>",
+        /* glsl */ `
+        #include <project_vertex>
+        vPainterlyLocalPos = transformed;
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `
+        #include <common>
+        uniform vec3 uBBoxMin;
+        uniform vec3 uBBoxSize;
+        uniform float uGaborScale;
+        uniform float uGaborFrequency;
+        uniform float uGaborOrientation;
+        uniform vec3 uGaborOffsetSub;
+        uniform float uGaborOffsetScale;
+        uniform float uVoronoiScale;
+        uniform float uVoronoiRandomness;
+        uniform float uNormalBlend;
+        uniform float uRimStrength;
+        uniform vec3 uRampColors[6];
+        uniform float uRampPositions[6];
+        varying vec3 vPainterlyLocalPos;
+
+        vec3 painterlyHash33(vec3 p) {
+          vec3 q = vec3(
+            dot(p, vec3(127.1, 311.7, 74.7)),
+            dot(p, vec3(269.5, 183.3, 246.1)),
+            dot(p, vec3(113.5, 271.9, 124.6))
+          );
+          return fract(sin(q) * 43758.5453123);
+        }
+
+        float evalGabor2D(vec2 coord, float scale, float frequency, float orientationRad) {
+          vec2 p = coord * scale;
+          vec2 ip = floor(p);
+          vec2 fp = p - ip;
+          vec2 dir = vec2(cos(orientationRad), sin(orientationRad));
+          float sum = 0.0;
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec2 neighbor = vec2(float(dx), float(dy));
+              for (int k = 0; k < 8; k++) {
+                vec3 rnd = painterlyHash33(vec3(ip + neighbor, float(k) * 19.31 + 3.7));
+                vec2 d = (neighbor + rnd.xy) - fp;
+                float r2 = dot(d, d);
+                if (r2 < 1.0) {
+                  float gauss = exp(-3.14159265 * r2);
+                  float wave = cos(6.2831853 * frequency * dot(d, dir) + rnd.z * 6.2831853);
+                  sum += gauss * wave;
+                }
+              }
+            }
+          }
+          return 0.5 + sum * 0.117851;
+        }
+
+        vec3 evalVoronoi3DF1Pos(vec3 coord, float scale, float randomness) {
+          vec3 w = coord * scale;
+          vec3 baseCell = floor(w);
+          float minDist2 = 1e6;
+          vec3 bestSite = baseCell;
+          for (int dz = -1; dz <= 1; dz++) {
+            for (int dy = -1; dy <= 1; dy++) {
+              for (int dx = -1; dx <= 1; dx++) {
+                vec3 cell = baseCell + vec3(float(dx), float(dy), float(dz));
+                vec3 site = cell + painterlyHash33(cell) * randomness;
+                vec3 diff = site - w;
+                float d2 = dot(diff, diff);
+                if (d2 < minDist2) {
+                  minDist2 = d2;
+                  bestSite = site;
+                }
+              }
+            }
+          }
+          return bestSite / max(scale, 1e-4);
+        }
+
+        vec3 evalPainterlyRamp(float t) {
+          vec3 col = uRampColors[0];
+          for (int i = 0; i < 5; i++) {
+            float p0 = uRampPositions[i];
+            float p1 = uRampPositions[i + 1];
+            float segT = clamp((t - p0) / max(p1 - p0, 1e-5), 0.0, 1.0);
+            col = mix(col, uRampColors[i + 1], segT);
+          }
+          return col;
+        }
+        `,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        /* glsl */ `
+        #include <normal_fragment_maps>
+        vec3 painterlyGeoViewNormal = normal;
+        {
+          vec3 normGen = clamp((vPainterlyLocalPos - uBBoxMin) / uBBoxSize, 0.0, 1.0);
+          vec3 blGen = vec3(normGen.x, 1.0 - normGen.z, normGen.y);
+          vec2 blObjXY = vec2(vPainterlyLocalPos.x, -vPainterlyLocalPos.z);
+          float gVal = evalGabor2D(blObjXY, uGaborScale, uGaborFrequency, uGaborOrientation);
+          vec3 vorIn = blGen + (vec3(gVal) - uGaborOffsetSub) * uGaborOffsetScale;
+          vec3 vorPos = evalVoronoi3DF1Pos(vorIn, uVoronoiScale, uVoronoiRandomness);
+          vec3 centeredVor = (vorPos - vec3(0.93, 1.56, 0.66)) * 1.65 + vec3(0.35, 0.55, 0.50);
+          vec3 vorWorldRaw = vec3(centeredVor.x, centeredVor.z, -centeredVor.y);
+          vec3 vorWorld = length(vorWorldRaw) > 1e-4 ? normalize(vorWorldRaw) : vec3(0.0, 1.0, 0.0);
+          vec3 vorView = normalize((viewMatrix * vec4(vorWorld, 0.0)).xyz);
+          normal = normalize(mix(painterlyGeoViewNormal, vorView, uNormalBlend));
+        }
+        `,
+      )
+      .replace(
+        "#include <opaque_fragment>",
+        /* glsl */ `
+        #include <opaque_fragment>
+        {
+          float rawLum = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float lightingFac = clamp((rawLum - 0.03) * 1.15, 0.0, 1.0);
+          vec3 rampCol = evalPainterlyRamp(lightingFac);
+          vec3 pViewDir = normalize(vViewPosition);
+          float rimFactor = pow(
+            clamp(1.0 - abs(dot(normalize(painterlyGeoViewNormal), pViewDir)), 0.0, 1.0),
+            3.0
+          );
+          vec3 rimTint = min(rampCol * 1.25 + vec3(0.03), vec3(1.0));
+          gl_FragColor.rgb = mix(rampCol, rimTint, rimFactor * uRimStrength);
+        }
+        `,
+      );
+  };
+
+  return material;
+};
+
 export const createFloorPencilMaterial = (pencilUniforms) => {
   const material = new THREE.MeshBasicMaterial({
     color: "#ffffff",
@@ -863,4 +1120,180 @@ export const updateSketchOutlineMaterial = (
     material.userData.outlineUniforms;
   uOutlineThickness.value.copy(baseThickness).multiplyScalar(thicknessScale);
   uSketchWobble.value = wobble;
+};
+
+const ATMOSPHERE_NOISE_GLSL = /* glsl */ `
+float atmHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float atmNoise2D(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = atmHash21(i);
+  float b = atmHash21(i + vec2(1.0, 0.0));
+  float c = atmHash21(i + vec2(0.0, 1.0));
+  float d = atmHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+`;
+
+/**
+ * Volumetric additive spotlight beam shader with soft silhouette Fresnel fade,
+ * axial falloff, wispy spatial mist, and close-up camera fade so the beam stays
+ * unobtrusive when zoomed in on the book.
+ */
+export const createVolumetricSpotMaterial = ({
+  color = "#ffebd2",
+  opacity = 0.14,
+  height = 3.5,
+  targetPos = DEFAULT_OBJ_ORIGIN,
+} = {}) =>
+  new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+      uIntensity: { value: 1 },
+      uHeight: { value: height },
+      uTargetPos: { value: targetPos.clone() },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uHeight;
+      varying float vNormY;
+      varying vec3 vWorldPos;
+      varying vec3 vViewNormal;
+      varying vec3 vViewPos;
+
+      void main() {
+        vNormY = clamp((position.y + uHeight * 0.5) / max(uHeight, 1e-4), 0.0, 1.0);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vViewNormal = normalize(normalMatrix * normal);
+        vec4 mvPos = viewMatrix * worldPos;
+        vViewPos = -mvPos.xyz;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uIntensity;
+      uniform vec3 uTargetPos;
+      varying float vNormY;
+      varying vec3 vWorldPos;
+      varying vec3 vViewNormal;
+      varying vec3 vViewPos;
+      ${ATMOSPHERE_NOISE_GLSL}
+
+      void main() {
+        float facing = abs(dot(normalize(vViewNormal), normalize(vViewPos)));
+        float silhouetteFade = pow(facing, 0.75);
+        float topFade = smoothstep(1.0, 0.72, vNormY);
+        float bottomFade = smoothstep(0.0, 0.08, vNormY);
+        float axialWeight = mix(0.65, 1.15, vNormY);
+        float closeFade = smoothstep(0.65, 1.65, distance(cameraPosition, uTargetPos));
+        float mist = 0.8 + 0.2 * atmNoise2D(vWorldPos.xz * 2.2 + vec2(vWorldPos.y * 0.65, -vWorldPos.y * 0.45));
+        float alpha = clamp(
+          uOpacity * uIntensity * silhouetteFade * topFade * bottomFade * axialWeight * closeFade * mist,
+          0.0,
+          0.55
+        );
+        if (alpha <= 0.002) discard;
+        gl_FragColor = vec4(uColor * alpha, alpha);
+      }
+    `,
+  });
+
+/**
+ * Radial atmospheric edge fog material that keeps the central table clear while
+ * softly enveloping the perimeter of the room in moody mist blending into the background.
+ */
+export const createEdgeFogMaterial = ({
+  fogColor = "#130f18",
+  tintColor = "#241b30",
+  centerXZ = FLOOR_PENCIL_CENTER_XZ,
+  targetPos = DEFAULT_OBJ_ORIGIN,
+  innerRadius = 1.15,
+  outerRadius = 3.6,
+  maxOpacity = 0.72,
+  seed = 0,
+} = {}) =>
+  new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      uFogColor: { value: new THREE.Color(fogColor) },
+      uTintColor: { value: new THREE.Color(tintColor) },
+      uCenterXZ: { value: centerXZ.clone() },
+      uTargetPos: { value: targetPos.clone() },
+      uInnerRadius: { value: innerRadius },
+      uOuterRadius: { value: outerRadius },
+      uMaxOpacity: { value: maxOpacity },
+      uSeed: { value: seed },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uFogColor;
+      uniform vec3 uTintColor;
+      uniform vec2 uCenterXZ;
+      uniform vec3 uTargetPos;
+      uniform float uInnerRadius;
+      uniform float uOuterRadius;
+      uniform float uMaxOpacity;
+      uniform float uSeed;
+      varying vec3 vWorldPos;
+      ${ATMOSPHERE_NOISE_GLSL}
+
+      void main() {
+        float dist = length(vWorldPos.xz - uCenterXZ);
+        float n1 = atmNoise2D(vWorldPos.xz * 0.65 + vec2(uSeed * 3.1, uSeed * 1.7));
+        float n2 = atmNoise2D(vWorldPos.xz * 1.45 - vec2(uSeed * 2.3, uSeed * 4.1));
+        float mist = n1 * 0.65 + n2 * 0.35;
+        float fogMask = smoothstep(uInnerRadius, uOuterRadius, dist + (mist - 0.5) * 0.65);
+        float closeFade = smoothstep(0.7, 1.6, distance(cameraPosition, uTargetPos));
+        float alpha = clamp(fogMask * (0.72 + 0.28 * mist) * uMaxOpacity * closeFade, 0.0, 0.92);
+        if (alpha <= 0.002) discard;
+        vec3 col = mix(uTintColor, uFogColor, smoothstep(0.15, 0.85, fogMask));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+
+export const updateVolumetricSpotMaterial = (material, intensityScale) => {
+  if (!material?.uniforms?.uIntensity) return;
+  material.uniforms.uIntensity.value = intensityScale;
+};
+
+export const updateEdgeFogMaterial = (
+  material,
+  { fogColor, tintColor, innerRadius, outerRadius, maxOpacity },
+) => {
+  if (!material?.uniforms) return;
+  if (fogColor != null) material.uniforms.uFogColor.value.set(fogColor);
+  if (tintColor != null) material.uniforms.uTintColor.value.set(tintColor);
+  if (typeof innerRadius === "number") {
+    material.uniforms.uInnerRadius.value = innerRadius;
+  }
+  if (typeof outerRadius === "number") {
+    material.uniforms.uOuterRadius.value = outerRadius;
+  }
+  if (typeof maxOpacity === "number") {
+    material.uniforms.uMaxOpacity.value = maxOpacity;
+  }
 };

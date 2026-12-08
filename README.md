@@ -58,7 +58,7 @@ The app includes two control interfaces: a floating **Book Controls** panel in t
 ### 1. Book Controls Panel
 
 - **Book:** Scrub the book manually between closed and open, change the cover tint, or press **Replay Anim** to restart the opening sequence from the top.
-- **Camera:** Toggle **Orbit Controls** on or off. Leaving it on lets you freely drag, zoom, and inspect the 3D room; turning it off locks the camera cleanly for projection mode.
+- **Camera:** Toggle **Orbit Controls** on or off (off by default so the camera stays locked for projection mode; turning it on lets you freely drag, zoom, and inspect the 3D room).
 - **Sketch Outline:** Toggle the hand-drawn ink outlines on the book cover and furniture, and adjust how thick, sketchy/wobbly, or dark those outlines appear.
 - **Lighting:** Broadly tune the mood of the scene—adjust overall environment brightness, the surrounding background color, soft ambient light, and the main directional/fill/rim lights highlighting the book.
 - **Radial Blur:** Turn the soft outer edge vignette on or off and control how strong it is and how wide the sharp clear center stays around the book.

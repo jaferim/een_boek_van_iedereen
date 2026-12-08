@@ -1,11 +1,5 @@
 import { useGSAP } from "@gsap/react";
-import {
-  Environment,
-  Html,
-  OrbitControls,
-  useGLTF,
-  useTexture,
-} from "@react-three/drei";
+import { Html, OrbitControls, useGLTF, useTexture } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import gsap from "gsap";
 import GUI from "lil-gui";
@@ -14,11 +8,13 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import * as THREE from "three";
+import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { BookEndingSpread } from "./Components/BookEndingSpread";
 import { BookSpreadHtml } from "./Components/BookSpreadHtml";
 import { CalibrationOverlay } from "./Components/CalibrationOverlay";
@@ -28,24 +24,27 @@ import { useCrowdWebcam } from "./hooks/useCrowdWebcam";
 import { useBookDropPhysics } from "./physics/bookPhysics";
 import {
   FLOOR_SHADER_Y,
+  PAINTERLY_MATERIAL_RAMPS,
+  PURPLE_PAINTERLY_RAMP,
+  createEdgeFogMaterial,
   createFloorPencilMaterial,
   createFloorPencilUniforms,
-  createSceneSurfaceMaterial,
+  createPainterlySceneMaterial,
   createSketchOutlineMaterial,
+  createVolumetricSpotMaterial,
+  updateEdgeFogMaterial,
   updateFloorPencilUniforms,
-  updateSceneSurfaceColors,
   updateSketchOutlineMaterial,
+  updateVolumetricSpotMaterial,
 } from "./shaders/sceneShaders";
 import useStoryStore from "./store/useStoryStore";
 import storyData from "./utils/data";
 import {
   BEGINNING_SCENE_LINGER,
-  BOOK_ROTATION_Z,
   BOOK_TABLE_SCALE,
   CAMERA_OVERHEAD_VECTOR,
   CAMERA_TARGET,
   CAMERA_TARGET_VECTOR,
-  CARPET_SCALE,
   COVER_BEVEL,
   COVER_COLOR,
   COVER_DEPTH,
@@ -54,7 +53,6 @@ import {
   COVER_TOTAL_WIDTH,
   DEFAULT_CAMERA_POSITION,
   DEFAULT_PENCIL_COLOR,
-  FLOOR_COLOR,
   HINGE_RADIUS,
   OUTLINE_COLOR,
   PAGE_BONE1_POS,
@@ -63,10 +61,7 @@ import {
   PAGE_DEPTH,
   PAGE_HEIGHT,
   PAGE_WIDTH,
-  PAPER_SHEET_COLOR,
   PAPER_TEXTURE_PATHS,
-  SCENE_OBJECT_COLORS,
-  SCENE_OUTLINE_BASE,
   SHOW_CARPET,
   SPINE_WIDTH,
   SVG_HTML_DISTANCE,
@@ -79,11 +74,9 @@ import {
   configureCoverTextures,
   configurePaperTextures,
   createAttachedOutlineMesh,
-  createFlatBoundaryOutlineGeometry,
   createSceneIntroTimeline,
   createSharedPageGeometry,
   noopRaycast,
-  splitPlantAndPotGeometry,
   syncRendererShadows,
   updateSceneOutlines,
 } from "./utils/sceneUtils";
@@ -564,6 +557,8 @@ const Book = ({
   );
 };
 
+const SCENE_INVERTED_STROKE_BASE = new THREE.Vector3(-0.0065, -0.0065, -0.0065);
+
 const BookSceneEnvironment = ({
   replayKey = 0,
   started = true,
@@ -580,15 +575,14 @@ const BookSceneEnvironment = ({
   onFloorPencilComplete = null,
   onSceneReverseComplete = null,
 }) => {
-  const { scene } = useGLTF("/book_scene.glb");
-  const paperTextures = useTexture(PAPER_TEXTURE_PATHS, configurePaperTextures);
+  const { scene } = useGLTF("/book_scene_advanced.glb");
 
   const {
     sceneObject,
-    surfaceEntries,
     outlineEntries,
     animEntries,
-    flatOutlineGeometries,
+    disposableGeometries,
+    disposableMaterials,
     floorPencilMaterial,
     floorPencilUniforms,
   } = useMemo(() => {
@@ -598,171 +592,119 @@ const BookSceneEnvironment = ({
     const sharedPencilUniforms = createFloorPencilUniforms();
     const floorMat = createFloorPencilMaterial(sharedPencilUniforms);
 
-    const meshes = [];
-    cloned.traverse((obj) => {
-      if (obj.isMesh) meshes.push(obj);
-    });
-
-    const surfaces = [];
     const entries = [];
-    const animatedMeshes = [];
+    const animatedObjects = [];
     const extraGeometries = [];
-    const worldScale = new THREE.Vector3();
-    const worldPos = new THREE.Vector3();
-    const worldQuat = new THREE.Quaternion();
-    const rotMat4 = new THREE.Matrix4();
-    const boxSize = new THREE.Vector3();
+    const extraMaterials = [];
+    const bboxSize = new THREE.Vector3();
 
-    for (const mesh of meshes) {
-      mesh.raycast = noopRaycast;
-
-      const objectName = mesh.userData?.name || mesh.name;
-      if (objectName === "Circle.001") {
-        if (!SHOW_CARPET) {
-          mesh.visible = false;
-          mesh.castShadow = false;
-          mesh.receiveShadow = false;
-          continue;
-        }
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-
-        mesh.getWorldPosition(worldPos);
-        mesh.position.set(TABLE_CENTER_XZ[0], worldPos.y, TABLE_CENTER_XZ[1]);
-        mesh.rotation.set(0, BOOK_ROTATION_Z, 0);
-        mesh.scale.multiplyScalar(CARPET_SCALE);
-        mesh.updateMatrixWorld(true);
-
-        mesh.getWorldPosition(worldPos);
-        mesh.getWorldQuaternion(worldQuat);
-        rotMat4.makeRotationFromQuaternion(worldQuat);
-        const objOrigin = worldPos.clone();
-        const objRot = new THREE.Matrix3().setFromMatrix4(rotMat4);
-
-        const carpetMat = createSceneSurfaceMaterial(
-          THREE.FrontSide,
-          paperTextures,
-          SCENE_OBJECT_COLORS[objectName] ?? FLOOR_COLOR,
-          objOrigin,
-          objRot,
-        );
-        mesh.material = carpetMat;
-        surfaces.push({ objectName, material: carpetMat });
-        animatedMeshes.push({
-          mesh,
-          objectName,
-          baseScale: mesh.scale.clone(),
-        });
+    for (const node of cloned.children) {
+      if (node.isCamera) {
+        node.visible = false;
         continue;
       }
 
-      mesh.castShadow = objectName !== "Circle.001";
-      mesh.receiveShadow = true;
-      const isDoubleSided =
-        mesh.material?.side === THREE.DoubleSide ||
-        mesh.material?.name === "Material_0";
-      const surfaceSide = isDoubleSided ? THREE.DoubleSide : THREE.FrontSide;
-      const potObjectName = `${objectName}_pot`;
+      const objectName = node.userData?.name || node.name;
+      if (objectName === "Rug" && !SHOW_CARPET) {
+        node.visible = false;
+        continue;
+      }
 
-      const geo = mesh.geometry;
-      if (!geo.boundingBox) geo.computeBoundingBox();
-      geo.boundingBox.getSize(boxSize);
+      let isSceneObject = false;
+      node.traverse((obj) => {
+        if (!obj.isMesh) return;
+        obj.raycast = noopRaycast;
 
-      mesh.getWorldScale(worldScale);
-      mesh.getWorldPosition(worldPos);
-      mesh.getWorldQuaternion(worldQuat);
-      rotMat4.makeRotationFromQuaternion(worldQuat);
-      const objOrigin = worldPos.clone();
-      const objRot = new THREE.Matrix3().setFromMatrix4(rotMat4);
-      const absScale = new THREE.Vector3(
-        Math.abs(worldScale.x) || 1,
-        Math.abs(worldScale.y) || 1,
-        Math.abs(worldScale.z) || 1,
-      );
-
-      const isFlatPlane =
-        boxSize.x < 1e-4 || boxSize.y < 1e-4 || boxSize.z < 1e-4;
-      let outlineGeo = geo;
-      let splitPlantGeo = null;
-      if (isFlatPlane) {
-        outlineGeo = createFlatBoundaryOutlineGeometry(geo);
-        if (!outlineGeo) continue;
-        extraGeometries.push(outlineGeo);
-      } else {
-        addMiteredOutlineNormals(geo);
-        if (objectName === "geometry_0" || objectName === "ZZPlant") {
-          splitPlantGeo = splitPlantAndPotGeometry(geo, objectName);
-          if (splitPlantGeo) {
-            extraGeometries.push(splitPlantGeo);
-            mesh.geometry = splitPlantGeo;
-            outlineGeo = splitPlantGeo;
+        const matName = obj.material?.name;
+        if (matName === "Material" || matName === "Outline_White") {
+          isSceneObject = true;
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+          if (objectName === "Rug") {
+            const rugOutlineMat = new THREE.MeshBasicMaterial({
+              color: "#ffffff",
+              side: obj.material?.side ?? THREE.FrontSide,
+              toneMapped: false,
+              fog: true,
+            });
+            obj.material = rugOutlineMat;
+            extraMaterials.push(rugOutlineMat);
+            entries.push({ outlineMesh: obj, material: rugOutlineMat });
+            return;
           }
+          addMiteredOutlineNormals(obj.geometry);
+          const outlineMat = createSketchOutlineMaterial({
+            color: "#ffffff",
+            thickness: SCENE_INVERTED_STROKE_BASE,
+            wobble: 0.75,
+            side: obj.material?.side ?? THREE.FrontSide,
+          });
+          obj.material = outlineMat;
+          extraMaterials.push(outlineMat);
+          entries.push({
+            outlineMesh: obj,
+            material: outlineMat,
+            fixedColor: "#ffffff",
+            baseThickness: SCENE_INVERTED_STROKE_BASE,
+          });
+          return;
         }
-      }
 
-      if (splitPlantGeo) {
-        const potMat = createSceneSurfaceMaterial(
-          surfaceSide,
-          paperTextures,
-          SCENE_OBJECT_COLORS[potObjectName] ?? "#ffffff",
-          objOrigin,
-          objRot,
-        );
-        const leafMat = createSceneSurfaceMaterial(
-          surfaceSide,
-          paperTextures,
-          SCENE_OBJECT_COLORS[objectName] ?? "#ffffff",
-          objOrigin,
-          objRot,
-        );
-        mesh.material = [potMat, leafMat];
-        surfaces.push(
-          { objectName: potObjectName, material: potMat },
-          { objectName, material: leafMat },
-        );
-      } else {
-        const surfaceMat = createSceneSurfaceMaterial(
-          surfaceSide,
-          paperTextures,
-          SCENE_OBJECT_COLORS[objectName] ?? "#ffffff",
-          objOrigin,
-          objRot,
-        );
-        mesh.material = surfaceMat;
-        surfaces.push({ objectName, material: surfaceMat });
-      }
+        isSceneObject = true;
+        if (objectName === "Rug") {
+          obj.castShadow = false;
+          obj.receiveShadow = true;
+          const rugMat = new THREE.MeshStandardMaterial({
+            color: "#a9889d",
+            roughness: 0.9,
+            metalness: 0,
+            envMapIntensity: 0.08,
+            side: obj.material?.side ?? THREE.DoubleSide,
+            fog: true,
+          });
+          obj.material = rugMat;
+          extraMaterials.push(rugMat);
+          return;
+        }
 
-      const outlineMat = createSketchOutlineMaterial({
-        thickness: SCENE_OUTLINE_BASE,
-        worldScale: absScale,
-        side: isFlatPlane ? THREE.DoubleSide : THREE.BackSide,
+        const geo = obj.geometry;
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        geo.boundingBox.getSize(bboxSize);
+
+        const rampStops =
+          PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP;
+        const painterlyMat = createPainterlySceneMaterial({
+          side: obj.material?.side ?? THREE.DoubleSide,
+          bboxMin: geo.boundingBox.min,
+          bboxSize,
+          rampStops,
+        });
+        obj.material = painterlyMat;
+        extraMaterials.push(painterlyMat);
+        obj.castShadow =
+          objectName !== "Bookshelf_1" && objectName !== "Bookshelf_2";
+        obj.receiveShadow = true;
       });
-      const outlineMesh = new THREE.Mesh(outlineGeo, outlineMat);
-      outlineMesh.castShadow = false;
-      outlineMesh.receiveShadow = false;
-      outlineMesh.raycast = noopRaycast;
-      mesh.add(outlineMesh);
 
-      entries.push({ outlineMesh, material: outlineMat });
-      if (objectName !== "Circle.001") {
-        animatedMeshes.push({
-          mesh,
+      if (isSceneObject || node.isMesh || node.children.length > 0) {
+        animatedObjects.push({
+          mesh: node,
           objectName,
-          baseScale: mesh.scale.clone(),
+          baseScale: node.scale.clone(),
         });
       }
     }
 
     return {
       sceneObject: cloned,
-      surfaceEntries: surfaces,
       outlineEntries: entries,
-      animEntries: animatedMeshes,
-      flatOutlineGeometries: extraGeometries,
+      animEntries: animatedObjects,
+      disposableGeometries: extraGeometries,
+      disposableMaterials: extraMaterials,
       floorPencilMaterial: floorMat,
       floorPencilUniforms: sharedPencilUniforms,
     };
-  }, [scene, paperTextures]);
+  }, [scene]);
 
   const introTimelineCtrlRef = useRef(null);
 
@@ -794,37 +736,29 @@ const BookSceneEnvironment = ({
     },
   );
 
-  useEffect(() => {
-    if (!reversing) return;
-    introTimelineCtrlRef.current?.reverse({
-      delaySceneSeconds: 3.9,
-      onReverseComplete: onSceneReverseComplete,
-    });
-  }, [reversing, onSceneReverseComplete]);
+  useGSAP(
+    () => {
+      if (!reversing) return undefined;
+      introTimelineCtrlRef.current?.reverse({
+        delaySceneSeconds: 3.9,
+        onReverseComplete: onSceneReverseComplete,
+      });
+      return undefined;
+    },
+    { dependencies: [reversing, onSceneReverseComplete], revertOnUpdate: true },
+  );
 
   useEffect(() => {
     return () => {
       floorPencilMaterial.dispose();
-      for (const extraGeo of flatOutlineGeometries) {
+      for (const extraGeo of disposableGeometries) {
         extraGeo.dispose();
       }
-      for (const entry of surfaceEntries) {
-        entry.material.dispose();
-      }
-      for (const entry of outlineEntries) {
-        entry.material.dispose();
+      for (const extraMat of disposableMaterials) {
+        extraMat.dispose();
       }
     };
-  }, [
-    surfaceEntries,
-    outlineEntries,
-    flatOutlineGeometries,
-    floorPencilMaterial,
-  ]);
-
-  useEffect(() => {
-    updateSceneSurfaceColors(surfaceEntries, SCENE_OBJECT_COLORS);
-  }, [surfaceEntries]);
+  }, [disposableGeometries, disposableMaterials, floorPencilMaterial]);
 
   useEffect(() => {
     updateSceneOutlines(outlineEntries, {
@@ -888,7 +822,7 @@ const BookSceneEnvironment = ({
   );
 };
 
-useGLTF.preload("/book_scene.glb");
+useGLTF.preload("/book_scene_advanced.glb");
 
 const AnimatedDroppingBook = ({
   replayKey,
@@ -1039,43 +973,255 @@ const SceneController = ({
   return null;
 };
 
-const App = () => {
-  const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
-  const [isHudOpen, setIsHudOpen] = useState(false);
-  const [showBeginningOverlay, setShowBeginningOverlay] = useState(true);
-  const crowdWebcam = useCrowdWebcam({ isCalibrationOpen, isHudOpen });
-  const crowdActionsRef = useRef({});
-  const crowdTrackingCtrlRef = useRef(null);
-  const hudToggleCtrlRef = useRef(null);
-  const votingGuiStateRef = useRef(null);
-  const openCtrlRef = useRef(null);
-  const bookGuiStateRef = useRef(null);
+RectAreaLightUniformsLib.init();
+
+const MOODY_BG_COLOR = "#18100f";
+const MOODY_EDGE_FOG_TINT = "#261a18";
+const MOODY_FLOOR_RIBBON_COLOR = "#3e314a";
+const SCENE_LIGHT_AIM_TARGET = [-0.06, 0.35, -0.27];
+const CENTER_SPOT_TARGET_POS = [-0.06, 0, -0.27];
+const CENTER_SPOT_HEIGHT = 3.5;
+const CENTER_SPOT_ANGLE = 0.27;
+const CENTER_SPOT_DEFAULT_INTENSITY = 12.5;
+
+/**
+ * Orients a Three.js RectAreaLight so its local -Z emission axis aims at `target`.
+ */
+const AimedRectAreaLight = ({
+  position,
+  target = SCENE_LIGHT_AIM_TARGET,
+  width,
+  height,
+  intensity,
+  color,
+}) => {
+  const lightRef = useRef(null);
+
+  useLayoutEffect(() => {
+    lightRef.current?.lookAt(target[0], target[1], target[2]);
+  }, [position, target]);
+
+  return (
+    <rectAreaLight
+      ref={lightRef}
+      position={position}
+      width={width}
+      height={height}
+      intensity={intensity}
+      color={color}
+    />
+  );
+};
+
+/**
+ * Aims the overhead spotlight straight down through the center of the table and rug,
+ * along with layered volumetric beam cones showing the light path in the dark room.
+ */
+const CenterSpotLight = ({ intensity }) => {
+  const target = useMemo(() => {
+    const obj = new THREE.Object3D();
+    obj.position.set(...CENTER_SPOT_TARGET_POS);
+    return obj;
+  }, []);
+
+  const { outerBeamMat, innerBeamMat } = useMemo(
+    () => ({
+      outerBeamMat: createVolumetricSpotMaterial({
+        color: "#ffebd0",
+        opacity: 0.22,
+        height: CENTER_SPOT_HEIGHT,
+        targetPos: CAMERA_TARGET_VECTOR,
+      }),
+      innerBeamMat: createVolumetricSpotMaterial({
+        color: "#fff4e2",
+        opacity: 0.24,
+        height: CENTER_SPOT_HEIGHT,
+        targetPos: CAMERA_TARGET_VECTOR,
+      }),
+    }),
+    [],
+  );
 
   useEffect(() => {
-    crowdActionsRef.current = {
-      openCalibration: () => setIsCalibrationOpen((prev) => !prev),
-      captureEmpty: () => crowdWebcam.captureEmptyReference(0),
-      setTracking: (enabled) => {
-        if (enabled && !crowdWebcam.hasReference) {
-          crowdWebcam.captureEmptyReference(0);
-        } else {
-          crowdWebcam.setIsTracking(enabled);
-        }
-      },
-      setHudOpen: (open) => setIsHudOpen(open),
-    };
-    if (votingGuiStateRef.current) {
-      if (crowdTrackingCtrlRef.current) {
-        votingGuiStateRef.current.crowdTracking = crowdWebcam.isTracking;
-        crowdTrackingCtrlRef.current.updateDisplay();
-      }
-      if (hudToggleCtrlRef.current) {
-        votingGuiStateRef.current.cameraPreview = isHudOpen;
-        hudToggleCtrlRef.current.updateDisplay();
-      }
-    }
-  }, [crowdWebcam, isHudOpen]);
+    const scale = intensity / CENTER_SPOT_DEFAULT_INTENSITY;
+    updateVolumetricSpotMaterial(outerBeamMat, scale);
+    updateVolumetricSpotMaterial(innerBeamMat, scale);
+  }, [intensity, outerBeamMat, innerBeamMat]);
 
+  useEffect(() => {
+    return () => {
+      outerBeamMat.dispose();
+      innerBeamMat.dispose();
+    };
+  }, [outerBeamMat, innerBeamMat]);
+
+  const outerRadius = Math.tan(CENTER_SPOT_ANGLE * 1.05) * CENTER_SPOT_HEIGHT;
+  const innerRadius = Math.tan(CENTER_SPOT_ANGLE * 0.6) * CENTER_SPOT_HEIGHT;
+
+  return (
+    <>
+      <primitive object={target} />
+      <spotLight
+        position={[
+          CENTER_SPOT_TARGET_POS[0],
+          CENTER_SPOT_HEIGHT,
+          CENTER_SPOT_TARGET_POS[2],
+        ]}
+        target={target}
+        angle={CENTER_SPOT_ANGLE}
+        penumbra={0.55}
+        decay={1.4}
+        distance={9}
+        intensity={intensity}
+        color="#fff7ec"
+        castShadow
+        shadow-mapSize-width={1024}
+        shadow-mapSize-height={1024}
+        shadow-camera-near={0.5}
+        shadow-camera-far={7}
+        shadow-bias={-0.0002}
+        shadow-normalBias={0.002}
+      />
+      <mesh
+        position={[
+          CENTER_SPOT_TARGET_POS[0],
+          CENTER_SPOT_HEIGHT * 0.5,
+          CENTER_SPOT_TARGET_POS[2],
+        ]}
+        material={outerBeamMat}
+        raycast={noopRaycast}
+        renderOrder={2}
+      >
+        <cylinderGeometry
+          args={[0.05, outerRadius, CENTER_SPOT_HEIGHT, 48, 1, true]}
+        />
+      </mesh>
+      <mesh
+        position={[
+          CENTER_SPOT_TARGET_POS[0],
+          CENTER_SPOT_HEIGHT * 0.5,
+          CENTER_SPOT_TARGET_POS[2],
+        ]}
+        material={innerBeamMat}
+        raycast={noopRaycast}
+        renderOrder={2}
+      >
+        <cylinderGeometry
+          args={[0.03, innerRadius, CENTER_SPOT_HEIGHT, 48, 1, true]}
+        />
+      </mesh>
+    </>
+  );
+};
+
+/**
+ * Adds soft layered perimeter mist keeping the table and open book clear while
+ * fading the outer room edges moodily into the dark background.
+ */
+const SceneEdgeFog = ({
+  enabled = true,
+  bgColor,
+  tintColor,
+  innerRadius,
+  outerRadius,
+  maxOpacity,
+}) => {
+  const { lowFogMat, highFogMat } = useMemo(
+    () => ({
+      lowFogMat: createEdgeFogMaterial({
+        fogColor: MOODY_BG_COLOR,
+        tintColor: MOODY_EDGE_FOG_TINT,
+        targetPos: CAMERA_TARGET_VECTOR,
+        innerRadius: 1.12,
+        outerRadius: 3.45,
+        maxOpacity: 0.78,
+        seed: 1.2,
+      }),
+      highFogMat: createEdgeFogMaterial({
+        fogColor: MOODY_BG_COLOR,
+        tintColor: MOODY_EDGE_FOG_TINT,
+        targetPos: CAMERA_TARGET_VECTOR,
+        innerRadius: 1.38,
+        outerRadius: 3.85,
+        maxOpacity: 0.52,
+        seed: 4.7,
+      }),
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    updateEdgeFogMaterial(lowFogMat, {
+      fogColor: bgColor,
+      tintColor,
+      innerRadius,
+      outerRadius,
+      maxOpacity,
+    });
+    updateEdgeFogMaterial(highFogMat, {
+      fogColor: bgColor,
+      tintColor,
+      innerRadius: innerRadius + 0.26,
+      outerRadius: outerRadius + 0.4,
+      maxOpacity: maxOpacity * 0.67,
+    });
+  }, [
+    bgColor,
+    tintColor,
+    innerRadius,
+    outerRadius,
+    maxOpacity,
+    lowFogMat,
+    highFogMat,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      lowFogMat.dispose();
+      highFogMat.dispose();
+    };
+  }, [lowFogMat, highFogMat]);
+
+  if (!enabled) return null;
+
+  return (
+    <>
+      <mesh
+        position={[TABLE_CENTER_XZ[0], 0.05, TABLE_CENTER_XZ[1]]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        material={lowFogMat}
+        raycast={noopRaycast}
+        renderOrder={1}
+      >
+        <planeGeometry args={[18, 18, 1, 1]} />
+      </mesh>
+      <mesh
+        position={[TABLE_CENTER_XZ[0], 0.36, TABLE_CENTER_XZ[1]]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        material={highFogMat}
+        raycast={noopRaycast}
+        renderOrder={1}
+      >
+        <planeGeometry args={[18, 18, 1, 1]} />
+      </mesh>
+    </>
+  );
+};
+
+const HUD_STORAGE_KEY = "ebvi-camera-hud-open-v1";
+
+const loadSavedHudOpen = () => {
+  try {
+    return localStorage.getItem(HUD_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+};
+
+const App = () => {
+  const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
+  const [isHudOpen, setIsHudOpen] = useState(loadSavedHudOpen);
+  const [showBeginningOverlay, setShowBeginningOverlay] = useState(true);
   const opennessRef = useRef(0);
   const [isBookOpen, setIsBookOpen] = useState(false);
   const [isReversing, setIsReversing] = useState(false);
@@ -1094,17 +1240,22 @@ const App = () => {
     outlineColor: OUTLINE_COLOR,
     replayKey: 0,
     manualOpenKey: 0,
-    envIntensity: 0.35,
-    bgColor: PAPER_SHEET_COLOR,
-    ambientIntensity: 0.35,
-    keyIntensity: 2,
-    fillIntensity: 3,
-    rimIntensity: 8,
+    bgColor: MOODY_BG_COLOR,
+    area1Intensity: 0.4,
+    area2Intensity: 0.2,
+    centerSpotIntensity: CENTER_SPOT_DEFAULT_INTENSITY,
+    fogEnabled: true,
+    fogNear: 3.6,
+    fogFar: 7.2,
+    edgeFogTint: MOODY_EDGE_FOG_TINT,
+    edgeFogInnerRadius: 1.12,
+    edgeFogOuterRadius: 3.45,
+    edgeFogOpacity: 0.78,
     radialBlurEnabled: true,
     radialBlurAmount: 21,
     radialBlurStart: 54,
     radialBlurEnd: 100,
-    orbitEnabled: true,
+    orbitEnabled: false,
   });
 
   const isStoryComplete = useStoryStore((state) =>
@@ -1148,6 +1299,62 @@ const App = () => {
       : "linger";
 
   const isEndingPlaying = currentEndingStage === "video" && !isReversing;
+  const isVotingReady =
+    isBookOpen &&
+    params.isAnimComplete &&
+    !isReversing &&
+    currentEndingStage === "idle" &&
+    !isStoryComplete;
+
+  useEffect(() => {
+    useStoryStore.getState().setVotingEnabled(isVotingReady);
+  }, [isVotingReady]);
+
+  const crowdWebcam = useCrowdWebcam({
+    isCalibrationOpen,
+    isHudOpen,
+    canVote: isVotingReady,
+  });
+  const crowdActionsRef = useRef({});
+  const crowdTrackingCtrlRef = useRef(null);
+  const hudToggleCtrlRef = useRef(null);
+  const votingGuiStateRef = useRef(null);
+  const openCtrlRef = useRef(null);
+  const bookGuiStateRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HUD_STORAGE_KEY, String(isHudOpen));
+    } catch {
+      // Ignore storage quota / private mode failures
+    }
+  }, [isHudOpen]);
+
+  useEffect(() => {
+    crowdActionsRef.current = {
+      openCalibration: () => setIsCalibrationOpen((prev) => !prev),
+      captureEmpty: () => crowdWebcam.captureEmptyReference(0),
+      getTracking: () => crowdWebcam.isTracking,
+      setTracking: (enabled) => {
+        if (enabled && !crowdWebcam.hasReference) {
+          crowdWebcam.captureEmptyReference(0);
+        } else {
+          crowdWebcam.setIsTracking(enabled);
+        }
+      },
+      setHudOpen: (open) => setIsHudOpen(open),
+    };
+    if (votingGuiStateRef.current) {
+      if (crowdTrackingCtrlRef.current) {
+        votingGuiStateRef.current.crowdTracking = crowdWebcam.isTracking;
+        crowdTrackingCtrlRef.current.updateDisplay();
+      }
+      if (hudToggleCtrlRef.current) {
+        votingGuiStateRef.current.cameraPreview = isHudOpen;
+        hudToggleCtrlRef.current.updateDisplay();
+      }
+    }
+  }, [crowdWebcam, isHudOpen]);
 
   const triggerReplay = useCallback(({ resetStory = false } = {}) => {
     if (resetStory) {
@@ -1211,6 +1418,8 @@ const App = () => {
     setShowBeginningOverlay(true);
   }, []);
 
+  const { contextSafe: orbitContextSafe } = useGSAP();
+
   const handleOrbitStart = useCallback(() => {
     if (orbitEndTimerRef.current) {
       orbitEndTimerRef.current.kill();
@@ -1223,19 +1432,13 @@ const App = () => {
     if (orbitEndTimerRef.current) {
       orbitEndTimerRef.current.kill();
     }
-    orbitEndTimerRef.current = gsap.delayedCall(0.85, () => {
-      orbitEndTimerRef.current = null;
-      setIsOrbitActive(false);
-    });
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (orbitEndTimerRef.current) {
-        orbitEndTimerRef.current.kill();
-      }
-    };
-  }, []);
+    orbitContextSafe(() => {
+      orbitEndTimerRef.current = gsap.delayedCall(0.85, () => {
+        orbitEndTimerRef.current = null;
+        setIsOrbitActive(false);
+      });
+    })();
+  }, [orbitContextSafe]);
 
   const handleFloorPencilComplete = useCallback(() => {
     setIsFloorPencilComplete(true);
@@ -1275,17 +1478,22 @@ const App = () => {
           .rowStates.every((status) => status === "filled-in");
         triggerReplayRef.current({ resetStory: storyDone });
       },
-      envIntensity: 0.35,
-      bgColor: PAPER_SHEET_COLOR,
-      ambientIntensity: 0.35,
-      keyIntensity: 2,
-      fillIntensity: 3,
-      rimIntensity: 8,
+      bgColor: MOODY_BG_COLOR,
+      area1Intensity: 0.4,
+      area2Intensity: 0.2,
+      centerSpotIntensity: CENTER_SPOT_DEFAULT_INTENSITY,
+      fogEnabled: true,
+      fogNear: 3.6,
+      fogFar: 7.2,
+      edgeFogTint: MOODY_EDGE_FOG_TINT,
+      edgeFogInnerRadius: 1.12,
+      edgeFogOuterRadius: 3.45,
+      edgeFogOpacity: 0.78,
       radialBlurEnabled: true,
       radialBlurAmount: 21,
       radialBlurStart: 54,
       radialBlurEnd: 100,
-      orbitEnabled: true,
+      orbitEnabled: false,
     };
     bookGuiStateRef.current = state;
 
@@ -1334,26 +1542,42 @@ const App = () => {
       .onChange(update);
 
     const lightFolder = gui.addFolder("Lighting");
-    lightFolder
-      .add(state, "envIntensity", 0, 2, 0.05)
-      .name("HDRI Base")
-      .onChange(update);
     lightFolder.addColor(state, "bgColor").name("Background").onChange(update);
     lightFolder
-      .add(state, "ambientIntensity", 0, 1, 0.02)
-      .name("Ambient")
+      .add(state, "area1Intensity", 0, 8, 0.1)
+      .name("Area Light 1")
       .onChange(update);
     lightFolder
-      .add(state, "keyIntensity", 0, 6, 0.1)
-      .name("Key Light")
+      .add(state, "area2Intensity", 0, 8, 0.1)
+      .name("Area Light 2")
       .onChange(update);
     lightFolder
-      .add(state, "fillIntensity", 0, 10, 0.2)
-      .name("Fill Light")
+      .add(state, "centerSpotIntensity", 0, 25, 0.5)
+      .name("Center Spot")
       .onChange(update);
-    lightFolder
-      .add(state, "rimIntensity", 0, 25, 0.5)
-      .name("Rim Light")
+
+    const fogFolder = gui.addFolder("Fog");
+    fogFolder.add(state, "fogEnabled").name("Enabled").onChange(update);
+    fogFolder
+      .add(state, "fogNear", 1, 10, 0.1)
+      .name("Distance Near")
+      .onChange(update);
+    fogFolder
+      .add(state, "fogFar", 2, 16, 0.1)
+      .name("Distance Far")
+      .onChange(update);
+    fogFolder.addColor(state, "edgeFogTint").name("Edge Tint").onChange(update);
+    fogFolder
+      .add(state, "edgeFogInnerRadius", 0.3, 3, 0.05)
+      .name("Clear Radius")
+      .onChange(update);
+    fogFolder
+      .add(state, "edgeFogOuterRadius", 1, 8, 0.05)
+      .name("Edge Radius")
+      .onChange(update);
+    fogFolder
+      .add(state, "edgeFogOpacity", 0, 1, 0.02)
+      .name("Edge Opacity")
       .onChange(update);
 
     const radialBlurFolder = gui.addFolder("Radial Blur");
@@ -1377,8 +1601,8 @@ const App = () => {
     const votingState = {
       resetStory: () => useStoryStore.getState().resetRows(),
       voteNextRound: () => useStoryStore.getState().voteRandom(),
-      cameraPreview: false,
-      crowdTracking: false,
+      cameraPreview: loadSavedHudOpen(),
+      crowdTracking: crowdActionsRef.current.getTracking?.() ?? false,
       openCalibration: () => crowdActionsRef.current.openCalibration(),
       captureEmpty: () => crowdActionsRef.current.captureEmpty(),
     };
@@ -1440,12 +1664,14 @@ const App = () => {
     { dependencies: [params.replayKey], revertOnUpdate: true },
   );
 
+  const isCameraScripted =
+    (params.isIntroStarted && !params.isAnimComplete) || isReversing;
+
   const isRenderingActive =
-    (params.isIntroStarted &&
-      (!params.isAnimComplete || !isFloorPencilComplete)) ||
+    isCameraScripted ||
+    (params.isIntroStarted && !isFloorPencilComplete) ||
     isOrbitActive ||
-    isEndingPlaying ||
-    isReversing;
+    isEndingPlaying;
 
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
   const radialBlurLayers =
@@ -1499,53 +1725,37 @@ const App = () => {
           invalidateKey={params}
         />
         <color attach="background" args={[params.bgColor]} />
+        {params.fogEnabled && (
+          <fog attach="fog" args={[params.bgColor, params.fogNear, params.fogFar]} />
+        )}
 
-        <ambientLight intensity={params.ambientIntensity} />
-
-        <directionalLight
-          position={[-2.6, 2.2, 1.8]}
-          intensity={params.keyIntensity}
-          color="#fff0db"
-          castShadow
-          shadow-mapSize-width={1024}
-          shadow-mapSize-height={1024}
-          shadow-camera-left={-1.65}
-          shadow-camera-right={1.65}
-          shadow-camera-top={1.65}
-          shadow-camera-bottom={-1.65}
-          shadow-camera-near={0.5}
-          shadow-camera-far={8}
-          shadow-bias={-0.0001}
-          shadow-normalBias={0.002}
+        <AimedRectAreaLight
+          position={[-0.7, 2.7, 1.5]}
+          width={3.6}
+          height={2.4}
+          intensity={params.area1Intensity}
+          color="#fff4e4"
         />
 
-        <pointLight
-          position={[2.6, 0.9, 2.0]}
-          intensity={params.fillIntensity}
-          color="#b8d0ff"
+        <AimedRectAreaLight
+          position={[1.3, 2.4, -1.8]}
+          width={3.2}
+          height={2.4}
+          intensity={params.area2Intensity}
+          color="#eef3ff"
         />
 
-        <spotLight
-          position={[0.5, 2.6, -2.4]}
-          angle={0.65}
-          penumbra={0.85}
-          intensity={params.rimIntensity}
-          color="#fff7ec"
-        />
+        <CenterSpotLight intensity={params.centerSpotIntensity} />
 
         <OrbitControls
           makeDefault
-          enabled={params.orbitEnabled}
+          enabled={params.orbitEnabled && !isCameraScripted}
           target={CAMERA_TARGET}
           onStart={handleOrbitStart}
           onEnd={handleOrbitEnd}
         />
 
         <Suspense fallback={null}>
-          <Environment
-            files="/hdri/dancing_hall_1k.hdr"
-            environmentIntensity={params.envIntensity}
-          />
           <BookSceneEnvironment
             replayKey={params.replayKey}
             started={params.isIntroStarted}
@@ -1554,6 +1764,8 @@ const App = () => {
             outlineThickness={params.outlineThickness}
             sketchWobble={params.sketchWobble}
             outlineColor={params.outlineColor}
+            ribbonColor={MOODY_FLOOR_RIBBON_COLOR}
+            ribbonOpacity={0.6}
             onFloorPencilComplete={handleFloorPencilComplete}
             onSceneReverseComplete={handleSceneReverseComplete}
           />
@@ -1587,6 +1799,14 @@ const App = () => {
               replayKey={params.replayKey}
             />
           )}
+          <SceneEdgeFog
+            enabled={params.fogEnabled}
+            bgColor={params.bgColor}
+            tintColor={params.edgeFogTint}
+            innerRadius={params.edgeFogInnerRadius}
+            outerRadius={params.edgeFogOuterRadius}
+            maxOpacity={params.edgeFogOpacity}
+          />
         </Suspense>
       </Canvas>
       {radialBlurLayers.map((layer, index) => {

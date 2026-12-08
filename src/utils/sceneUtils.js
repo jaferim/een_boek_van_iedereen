@@ -313,12 +313,14 @@ export const updateSceneOutlines = (
 ) => {
   for (const entry of entries) {
     entry.outlineMesh.visible = enabled;
-    updateSketchOutlineMaterial(entry.material, {
-      color,
-      baseThickness: SCENE_OUTLINE_BASE,
-      thicknessScale,
-      wobble,
-    });
+    if (entry.material?.userData?.outlineUniforms) {
+      updateSketchOutlineMaterial(entry.material, {
+        color: entry.fixedColor ?? color,
+        baseThickness: entry.baseThickness ?? SCENE_OUTLINE_BASE,
+        thicknessScale,
+        wobble,
+      });
+    }
   }
 };
 
@@ -437,6 +439,19 @@ export function splitPlantAndPotGeometry(geo, objectName) {
 }
 
 const FURNITURE_AND_PLANT_ORDER = [
+  "Table_Side",
+  "Armchair_Green",
+  "Armchair_Blue",
+  "Armchair_Yellow",
+  "Bookshelf_1",
+  "Bookshelf_2",
+  "Chest",
+  "Plant_ZZ",
+  "Plant_Monstera_1",
+  "Plant_Monstera_2",
+  "Inkwell_Quills",
+  "Porcelain_Cup",
+  "Lamp",
   "Cube.001",
   "Cube.003",
   "Cube",
@@ -444,7 +459,15 @@ const FURNITURE_AND_PLANT_ORDER = [
   "geometry_0",
 ];
 
-export const syncRendererShadows = (gl, shadowAnimated, forceUpdate) => {
+export const syncRendererShadows = (
+  gl,
+  shadowAnimated,
+  forceUpdate,
+  toneMappingExposure,
+) => {
+  if (typeof toneMappingExposure === "number" && gl) {
+    gl.toneMappingExposure = toneMappingExposure;
+  }
   if (!gl?.shadowMap) return;
   gl.shadowMap.autoUpdate = shadowAnimated;
   if (shadowAnimated || forceUpdate) {
@@ -604,10 +627,14 @@ export const createSceneIntroTimeline = (
   started = true,
   onFloorPencilComplete = null,
 ) => {
-  const carpetEntry = animEntries.find((e) => e.objectName === "Circle.001");
-  const tableEntry = animEntries.find((e) => e.objectName === "Circle");
+  const carpetEntry = animEntries.find(
+    (e) => e.objectName === "Rug" || e.objectName === "Circle.001",
+  );
+  const tableEntry = animEntries.find(
+    (e) => e.objectName === "Table_Main" || e.objectName === "Circle",
+  );
   const propEntries = animEntries
-    .filter((e) => e.objectName !== "Circle" && e.objectName !== "Circle.001")
+    .filter((e) => e !== carpetEntry && e !== tableEntry)
     .sort((a, b) => {
       const ia = FURNITURE_AND_PLANT_ORDER.indexOf(a.objectName);
       const ib = FURNITURE_AND_PLANT_ORDER.indexOf(b.objectName);
@@ -625,7 +652,9 @@ export const createSceneIntroTimeline = (
 
   if (!started) {
     return {
-      reverse: () => {},
+      reverse: ({ onReverseComplete } = {}) => {
+        onReverseComplete?.();
+      },
       cleanup: () => {},
     };
   }
@@ -654,7 +683,7 @@ export const createSceneIntroTimeline = (
 
   propEntries.forEach((entry, idx) => {
     scheduleMeshScaleIn(sceneTl, entry, {
-      startTime: 1.8 + idx * 0.26,
+      startTime: 1.8 + idx * 0.22,
       duration: 0.85,
       ease: "back.out(1.7)",
     });
@@ -681,14 +710,20 @@ export const createSceneIntroTimeline = (
     pencilReverseDelayCall?.kill();
     pencilReverseDelayCall = gsap.delayedCall(2.2, () => {
       pencilReverseDelayCall = null;
-      pencilTl.timeScale(4.0).reverse();
+      if (pencilTl.duration() > 0 && pencilTl.progress() > 0) {
+        pencilTl.timeScale(4.0).reverse();
+      }
     });
     reverseDelayCall = gsap.delayedCall(delaySceneSeconds, () => {
       reverseDelayCall = null;
+      if (sceneTl.duration() <= 0) {
+        onReverseComplete?.();
+        return;
+      }
       sceneTl.eventCallback("onReverseComplete", () => {
         onReverseComplete?.();
       });
-      sceneTl.timeScale(1.6).reverse();
+      sceneTl.progress(1, true).timeScale(1.6).reverse();
     });
   };
 

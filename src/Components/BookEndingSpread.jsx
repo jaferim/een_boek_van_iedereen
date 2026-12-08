@@ -19,6 +19,7 @@ import {
 export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
   const meshRef = useRef(null);
   const onEndedRef = useRef(onEnded);
+  const finishOnceRef = useRef(null);
   const textureRef = useRef(null);
   const videoRef = useRef(null);
   const materialRef = useRef(null);
@@ -81,6 +82,7 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       hasFinished = true;
       onEndedRef.current?.();
     };
+    finishOnceRef.current = finishOnce;
 
     const handleLoadedData = () => {
       if (isDisposed) return;
@@ -106,6 +108,7 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
 
     return () => {
       isDisposed = true;
+      if (finishOnceRef.current === finishOnce) finishOnceRef.current = null;
       if (errorTimerId) clearTimeout(errorTimerId);
       video.removeEventListener("loadeddata", handleLoadedData);
       video.removeEventListener("ended", handleEnded);
@@ -130,7 +133,7 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
   }, [geometry]);
 
   useGSAP(
-    () => {
+    (context) => {
       const mesh = meshRef.current;
       const video = videoRef.current;
       const texture = textureRef.current;
@@ -141,19 +144,26 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
         return undefined;
       }
 
+      let playFallbackTimer = null;
       const startVideoAndReveal = () => {
         video.currentTime = 0;
         video.playbackRate = 1;
         markTextureNeedsUpdate(texture);
         setMeshVisibility(mesh, true);
-        video.play().catch(() => {});
+        video.play().catch(() => {
+          playFallbackTimer = setTimeout(() => {
+            finishOnceRef.current?.();
+          }, 1500);
+        });
 
-        const fadeProxy = { opacity: 0 };
-        gsap.to(fadeProxy, {
-          opacity: 1,
-          duration: 0.22,
-          ease: "power2.out",
-          onUpdate: () => setMaterialOpacity(material, fadeProxy.opacity),
+        context.add(() => {
+          const fadeProxy = { opacity: 0 };
+          gsap.to(fadeProxy, {
+            opacity: 1,
+            duration: 0.22,
+            ease: "power2.out",
+            onUpdate: () => setMaterialOpacity(material, fadeProxy.opacity),
+          });
         });
       };
 
@@ -177,6 +187,7 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       }
 
       return () => {
+        if (playFallbackTimer) clearTimeout(playFallbackTimer);
         gsap.ticker.remove(tickTexture);
         if (onCanPlay) video.removeEventListener("canplay", onCanPlay);
       };

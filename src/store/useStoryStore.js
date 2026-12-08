@@ -76,6 +76,14 @@ const ensureCountdownRunning = (set, get) => {
 
   countdownTimerId = setInterval(() => {
     const current = get();
+    if (!current.isVotingEnabled || current.rowStates.indexOf("active") === -1) {
+      stopCountdownTimer();
+      set({
+        countdown: COUNTDOWN_SECONDS,
+        isCountingDown: false,
+      });
+      return;
+    }
     if (current.countdown > 1) {
       set({ countdown: current.countdown - 1 });
     } else {
@@ -95,11 +103,31 @@ export const useStoryStore = create((set, get) => ({
   countdown: COUNTDOWN_SECONDS,
   hoveredColor: null,
   isCountingDown: false,
+  isVotingEnabled: false,
   votes: createInitialVotes(),
   crowdOccupancy: { ...EMPTY_OCCUPANCY },
 
+  setVotingEnabled: (enabled) => {
+    const nextEnabled = Boolean(enabled);
+    if (nextEnabled === get().isVotingEnabled) return;
+    if (!nextEnabled) {
+      stopCountdownTimer();
+      set({
+        isVotingEnabled: false,
+        countdown: COUNTDOWN_SECONDS,
+        hoveredColor: null,
+        isCountingDown: false,
+        votes: createInitialVotes(),
+        crowdOccupancy: { ...EMPTY_OCCUPANCY },
+      });
+      return;
+    }
+    set({ isVotingEnabled: true });
+  },
+
   setCrowdVotes: (occupancy, options = {}) => {
     const state = get();
+    if (!state.isVotingEnabled) return;
     const activeIdx = state.rowStates.indexOf("active");
     if (activeIdx === -1) return;
 
@@ -151,6 +179,15 @@ export const useStoryStore = create((set, get) => ({
   voteColor: (color) => {
     stopCountdownTimer();
     set((state) => {
+      if (!state.isVotingEnabled) {
+        return {
+          countdown: COUNTDOWN_SECONDS,
+          hoveredColor: null,
+          isCountingDown: false,
+          votes: createInitialVotes(),
+          crowdOccupancy: { ...EMPTY_OCCUPANCY },
+        };
+      }
       const activeIdx = state.rowStates.indexOf("active");
       if (activeIdx === -1) {
         return {
@@ -190,6 +227,7 @@ export const useStoryStore = create((set, get) => ({
 
   voteRandom: () => {
     const state = get();
+    if (!state.isVotingEnabled) return;
     const activeIdx = state.rowStates.indexOf("active");
     if (activeIdx === -1) return;
     const randomKey = VOTE_KEYS[Math.floor(Math.random() * VOTE_KEYS.length)];

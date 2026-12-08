@@ -25,6 +25,7 @@ export const CalibrationOverlay = ({ crowdWebcam, onClose }) => {
     updateZonePoint,
     resetZones,
     applyPreset,
+    resetPresetConfig,
     updateConfig,
     setDeviceId,
     toggleFlipH,
@@ -35,6 +36,7 @@ export const CalibrationOverlay = ({ crowdWebcam, onClose }) => {
   const crowdOccupancy = useStoryStore((s) => s.crowdOccupancy);
   const countdown = useStoryStore((s) => s.countdown);
   const isCountingDown = useStoryStore((s) => s.isCountingDown);
+  const isVotingEnabled = useStoryStore((s) => s.isVotingEnabled);
 
   const stageRef = useRef(null);
   const [draggingHandle, setDraggingHandle] = useState(null);
@@ -83,7 +85,8 @@ export const CalibrationOverlay = ({ crowdWebcam, onClose }) => {
               </h2>
               <p className="text-xs text-neutral-400">
                 Drag the 4 corner handles of each zone over your desk cardboard
-                or floor mats, clear the zones, then capture an empty baseline.
+                or floor mats (saved automatically), clear the zones, then
+                capture an empty baseline.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -352,14 +355,27 @@ export const CalibrationOverlay = ({ crowdWebcam, onClose }) => {
             <div className="text-[11px] text-neutral-400">
               Round Countdown:{" "}
               <span className="text-white font-semibold">
-                {isCountingDown ? `${countdown}s active` : "Waiting for crowd"}
+                {!isVotingEnabled
+                  ? "Waiting for book to open"
+                  : isCountingDown
+                    ? `${countdown}s active`
+                    : "Waiting for crowd"}
               </span>
             </div>
           </div>
 
           <div className="border-t border-white/10 pt-3 flex flex-col gap-2">
-            <div className="font-semibold text-neutral-300">
-              Detection Preset
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-neutral-300">
+                Detection Preset
+              </span>
+              <button
+                type="button"
+                onClick={resetPresetConfig}
+                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-neutral-300 cursor-pointer"
+              >
+                Reset Sliders
+              </button>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button

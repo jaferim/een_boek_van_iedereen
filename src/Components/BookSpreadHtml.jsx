@@ -98,8 +98,8 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
   );
 
   const sharedStyle = {
-    width: "800px",
-    height: "1136px",
+    width: "790px",
+    height: "1118px",
     opacity,
     pointerEvents: "none",
   };

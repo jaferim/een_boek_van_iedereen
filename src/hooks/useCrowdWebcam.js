@@ -13,58 +13,252 @@ import {
 } from "../utils/crowdVision";
 
 const STORAGE_KEY = "ebvi-crowd-vision-v1";
-const CONFIG_VERSION = 5;
+const ZONES_STORAGE_KEY = "ebvi-voting-zones-v1";
+const REFERENCE_STORAGE_KEY = "ebvi-crowd-reference-v1";
+const CONFIG_VERSION = 6;
 const SAMPLE_INTERVAL_MS = 55; // ~18 fps CPU sampling
 const SETTLE_DELAY_MS = 350; // Wait for trackpad/laptop lid bounce to settle after clicking Capture
 const REFERENCE_FRAME_COUNT = 5;
 const IDLE_ADAPT_DELAY_MS = 3000;
 
+const sanitizeConfig = (rawConfig, fallbackConfig) => {
+  const src = rawConfig && typeof rawConfig === "object" ? rawConfig : {};
+  const num = (key, min, max) => {
+    const val = src[key];
+    return typeof val === "number" && Number.isFinite(val)
+      ? Math.min(max, Math.max(min, val))
+      : fallbackConfig[key];
+  };
+
+  return {
+    label: fallbackConfig.label,
+    threshold: num("threshold", 6, 36),
+    lumaWeight: num("lumaWeight", 0.2, 2),
+    chromaWeight: num("chromaWeight", 0, 2.5),
+    shadowResistance: num("shadowResistance", 0, 0.85),
+    autoAdapt:
+      typeof src.autoAdapt === "boolean"
+        ? src.autoAdapt
+        : fallbackConfig.autoAdapt,
+    minBlobPixels: Math.round(num("minBlobPixels", 2, 60)),
+    noiseDeadzone: num("noiseDeadzone", 0, 0.05),
+    activationThreshold: num("activationThreshold", 0.001, 0.08),
+    smoothingAlpha: num("smoothingAlpha", 0.05, 0.8),
+    weightingMode:
+      src.weightingMode === "count" || src.weightingMode === "area"
+        ? src.weightingMode
+        : fallbackConfig.weightingMode,
+  };
+};
+
+const bytesToBase64 = (bytes) => {
+  const CHUNK_SIZE = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK_SIZE));
+  }
+  return btoa(binary);
+};
+
+const base64ToBytes = (base64) => {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+};
+
+const saveSavedReference = (reference) => {
+  try {
+    if (!reference) {
+      localStorage.removeItem(REFERENCE_STORAGE_KEY);
+      return;
+    }
+    const { width, height, r, g, b } = reference;
+    const pixelCount = width * height;
+    const rgb = new Uint8Array(pixelCount * 3);
+    for (let i = 0; i < pixelCount; i++) {
+      const o = i * 3;
+      rgb[o] = Math.min(255, Math.max(0, Math.round(r[i])));
+      rgb[o + 1] = Math.min(255, Math.max(0, Math.round(g[i])));
+      rgb[o + 2] = Math.min(255, Math.max(0, Math.round(b[i])));
+    }
+    localStorage.setItem(
+      REFERENCE_STORAGE_KEY,
+      JSON.stringify({
+        width,
+        height,
+        rgbBase64: bytesToBase64(rgb),
+      }),
+    );
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+};
+
+const loadSavedReference = () => {
+  try {
+    const raw = localStorage.getItem(REFERENCE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed?.width !== WORK_WIDTH ||
+      parsed?.height !== WORK_HEIGHT ||
+      typeof parsed?.rgbBase64 !== "string"
+    ) {
+      return null;
+    }
+    const rgb = base64ToBytes(parsed.rgbBase64);
+    const pixelCount = WORK_WIDTH * WORK_HEIGHT;
+    if (rgb.length !== pixelCount * 3) return null;
+
+    const rPlane = new Float32Array(pixelCount);
+    const gPlane = new Float32Array(pixelCount);
+    const bPlane = new Float32Array(pixelCount);
+    const yPlane = new Float32Array(pixelCount);
+    for (let i = 0; i < pixelCount; i++) {
+      const o = i * 3;
+      const r = rgb[o];
+      const g = rgb[o + 1];
+      const b = rgb[o + 2];
+      rPlane[i] = r;
+      gPlane[i] = g;
+      bPlane[i] = b;
+      yPlane[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+    return {
+      width: WORK_WIDTH,
+      height: WORK_HEIGHT,
+      r: rPlane,
+      g: gPlane,
+      b: bPlane,
+      y: yPlane,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const sanitizeZones = (rawZones) => {
+  const result = {};
+  for (const key of VOTE_ZONE_KEYS) {
+    const candidate = rawZones?.[key];
+    const fallback = DEFAULT_ZONES[key];
+    if (
+      Array.isArray(candidate) &&
+      candidate.length >= 3 &&
+      candidate.every(
+        (pt) =>
+          Array.isArray(pt) &&
+          pt.length >= 2 &&
+          Number.isFinite(pt[0]) &&
+          Number.isFinite(pt[1]),
+      )
+    ) {
+      result[key] = candidate.map(([x, y]) => [
+        Math.min(1, Math.max(0, x)),
+        Math.min(1, Math.max(0, y)),
+      ]);
+    } else {
+      result[key] = fallback.map(([x, y]) => [x, y]);
+    }
+  }
+  return result;
+};
+
+const loadSavedZones = (fallbackZones = null) => {
+  try {
+    const raw = localStorage.getItem(ZONES_STORAGE_KEY);
+    if (raw) {
+      return sanitizeZones(JSON.parse(raw));
+    }
+  } catch {
+    // Fall back to main settings blob or defaults
+  }
+  return sanitizeZones(fallbackZones);
+};
+
+const buildDefaultPresetConfigs = () => ({
+  desk: { ...VISION_PRESETS.desk },
+  floor: { ...VISION_PRESETS.floor },
+});
+
 const loadSavedSettings = () => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
+      const presetConfigs = buildDefaultPresetConfigs();
       return {
         configVersion: CONFIG_VERSION,
-        zones: DEFAULT_ZONES,
+        zones: loadSavedZones(),
         preset: "desk",
-        config: { ...VISION_PRESETS.desk },
+        config: { ...presetConfigs.desk },
+        presetConfigs,
         flipH: false,
         flipV: false,
         deviceId: "",
+        trackingEnabled: false,
       };
     }
     const parsed = JSON.parse(raw);
     const presetKey = parsed.preset === "floor" ? "floor" : "desk";
-    const migratedConfig =
-      parsed.configVersion === CONFIG_VERSION
-        ? { ...VISION_PRESETS[presetKey], ...(parsed.config ?? {}) }
-        : { ...VISION_PRESETS[presetKey] };
+    const presetConfigs = {
+      desk: sanitizeConfig(parsed.presetConfigs?.desk, VISION_PRESETS.desk),
+      floor: sanitizeConfig(parsed.presetConfigs?.floor, VISION_PRESETS.floor),
+    };
+    const activeConfig = sanitizeConfig(
+      parsed.config,
+      presetConfigs[presetKey],
+    );
+    presetConfigs[presetKey] = activeConfig;
     return {
       configVersion: CONFIG_VERSION,
-      zones: parsed.zones ?? DEFAULT_ZONES,
+      zones: loadSavedZones(parsed.zones),
       preset: presetKey,
-      config: migratedConfig,
+      config: activeConfig,
+      presetConfigs,
       flipH: Boolean(parsed.flipH),
       flipV: Boolean(parsed.flipV),
       deviceId: typeof parsed.deviceId === "string" ? parsed.deviceId : "",
+      trackingEnabled: Boolean(parsed.trackingEnabled),
     };
   } catch {
+    const presetConfigs = buildDefaultPresetConfigs();
     return {
       configVersion: CONFIG_VERSION,
-      zones: DEFAULT_ZONES,
+      zones: loadSavedZones(),
       preset: "desk",
-      config: { ...VISION_PRESETS.desk },
+      config: { ...presetConfigs.desk },
+      presetConfigs,
       flipH: false,
       flipV: false,
       deviceId: "",
+      trackingEnabled: false,
     };
   }
 };
 
-export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
+export const useCrowdWebcam = ({
+  isCalibrationOpen,
+  isHudOpen = false,
+  canVote = false,
+}) => {
+  const [initialReference] = useState(() => loadSavedReference());
   const [settings, setSettings] = useState(loadSavedSettings);
-  const [isTracking, setIsTracking] = useState(false);
-  const [hasReference, setHasReference] = useState(false);
+  const [hasReference, setHasReference] = useState(() =>
+    Boolean(initialReference),
+  );
+  const isTracking = hasReference && settings.trackingEnabled;
+  const setIsTracking = useCallback((nextOrUpdater) => {
+    setSettings((prev) => {
+      const nextVal =
+        typeof nextOrUpdater === "function"
+          ? nextOrUpdater(Boolean(prev.trackingEnabled))
+          : nextOrUpdater;
+      return { ...prev, trackingEnabled: Boolean(nextVal) };
+    });
+  }, []);
   const [captureCountdown, setCaptureCountdown] = useState(0);
   const [cameraError, setCameraError] = useState("");
   const [cameraStatus, setCameraStatus] = useState("idle");
@@ -79,7 +273,7 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
   const hudCanvasRef = useRef(null);
   const videoRef = useRef(null);
   const workCanvasRef = useRef(null);
-  const referenceRef = useRef(null);
+  const referenceRef = useRef(initialReference);
   const pendingCaptureRef = useRef(null);
   const idleSinceRef = useRef(0);
   const zoneMasksRef = useRef(buildZonePixelMasks(settings.zones));
@@ -88,12 +282,14 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
   const isTrackingRef = useRef(isTracking);
   const isCalibrationOpenRef = useRef(isCalibrationOpen);
   const isHudOpenRef = useRef(isHudOpen);
+  const canVoteRef = useRef(canVote);
   const delayTimerRef = useRef(null);
 
   useEffect(() => {
     settingsRef.current = settings;
     zoneMasksRef.current = buildZonePixelMasks(settings.zones);
     try {
+      localStorage.setItem(ZONES_STORAGE_KEY, JSON.stringify(settings.zones));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
     } catch {
       // Ignore storage quota / private mode failures
@@ -111,6 +307,10 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
   useEffect(() => {
     isHudOpenRef.current = isHudOpen;
   }, [isHudOpen]);
+
+  useEffect(() => {
+    canVoteRef.current = canVote;
+  }, [canVote]);
 
   const drawVideoToWorkCanvas = useCallback(() => {
     const video = videoRef.current;
@@ -240,10 +440,25 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
               height: { ideal: 360 },
             };
 
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraint,
-          audio: false,
-        });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: false,
+          });
+        } catch (firstErr) {
+          if (
+            settings.deviceId &&
+            (firstErr?.name === "OverconstrainedError" ||
+              firstErr?.name === "NotFoundError")
+          ) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { width: { ideal: 640 }, height: { ideal: 360 } },
+              audio: false,
+            });
+          } else {
+            throw firstErr;
+          }
+        }
 
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -303,7 +518,9 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
       if (pending && now >= pending.readyAt) {
         pending.frames.push(imageData);
         if (pending.frames.length >= REFERENCE_FRAME_COUNT) {
-          referenceRef.current = captureReferenceFrame(pending.frames);
+          const captured = captureReferenceFrame(pending.frames);
+          referenceRef.current = captured;
+          saveSavedReference(captured);
           pendingCaptureRef.current = null;
           smoothedRef.current = { red: 0, green: 0, blue: 0 };
           setHasReference(true);
@@ -374,7 +591,7 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
       }
       smoothedRef.current = nextSmoothed;
 
-      if (isTrackingRef.current) {
+      if (isTrackingRef.current && canVoteRef.current) {
         useStoryStore.getState().setCrowdVotes(nextSmoothed, config);
       }
 
@@ -386,7 +603,7 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [cameraNeeded, drawVideoToWorkCanvas]);
+  }, [cameraNeeded, drawVideoToWorkCanvas, setIsTracking]);
 
   const updateZonePoint = useCallback((zoneKey, pointIndex, nx, ny) => {
     const clampedX = Math.min(1, Math.max(0, nx));
@@ -403,24 +620,51 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
   }, []);
 
   const resetZones = useCallback(() => {
-    setSettings((prev) => ({ ...prev, zones: DEFAULT_ZONES }));
+    setSettings((prev) => ({
+      ...prev,
+      zones: sanitizeZones(DEFAULT_ZONES),
+    }));
   }, []);
 
   const applyPreset = useCallback((presetKey) => {
     const preset = VISION_PRESETS[presetKey];
     if (!preset) return;
-    setSettings((prev) => ({
-      ...prev,
-      preset: presetKey,
-      config: { ...preset },
-    }));
+    setSettings((prev) => {
+      const savedForPreset = prev.presetConfigs?.[presetKey] ?? preset;
+      return {
+        ...prev,
+        preset: presetKey,
+        config: { ...savedForPreset },
+      };
+    });
+  }, []);
+
+  const resetPresetConfig = useCallback(() => {
+    setSettings((prev) => {
+      const defaults = VISION_PRESETS[prev.preset] ?? VISION_PRESETS.desk;
+      return {
+        ...prev,
+        config: { ...defaults },
+        presetConfigs: {
+          ...prev.presetConfigs,
+          [prev.preset]: { ...defaults },
+        },
+      };
+    });
   }, []);
 
   const updateConfig = useCallback((patch) => {
-    setSettings((prev) => ({
-      ...prev,
-      config: { ...prev.config, ...patch },
-    }));
+    setSettings((prev) => {
+      const nextConfig = { ...prev.config, ...patch };
+      return {
+        ...prev,
+        config: nextConfig,
+        presetConfigs: {
+          ...prev.presetConfigs,
+          [prev.preset]: nextConfig,
+        },
+      };
+    });
   }, []);
 
   const setDeviceId = useCallback((deviceId) => {
@@ -440,13 +684,14 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
 
   const clearReference = useCallback(() => {
     referenceRef.current = null;
+    saveSavedReference(null);
     pendingCaptureRef.current = null;
     smoothedRef.current = { red: 0, green: 0, blue: 0 };
     setHasReference(false);
     setIsTracking(false);
     setLiveOccupancy({ red: 0, green: 0, blue: 0 });
     useStoryStore.getState().setCrowdVotes({ red: 0, green: 0, blue: 0 });
-  }, []);
+  }, [setIsTracking]);
 
   return {
     settings,
@@ -465,6 +710,7 @@ export const useCrowdWebcam = ({ isCalibrationOpen, isHudOpen = false }) => {
     updateZonePoint,
     resetZones,
     applyPreset,
+    resetPresetConfig,
     updateConfig,
     setDeviceId,
     toggleFlipH,
