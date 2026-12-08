@@ -91,138 +91,6 @@ export const addMiteredOutlineNormals = (geo) => {
 };
 
 /**
- * Builds a perimeter ribbon geometry for zero-thickness flat meshes (such as the
- * floor carpet disk) so the existing sketch outline shader can expand outward cleanly.
- */
-export const createFlatBoundaryOutlineGeometry = (geo) => {
-  const pos = geo.attributes.position;
-  const index = geo.index;
-  const triCount = index ? index.count / 3 : pos.count / 3;
-  if (triCount < 1) return null;
-
-  const getIdx = (k) => (index ? index.getX(k) : k);
-  const edgeMap = new Map();
-  const faceNormal = new THREE.Vector3();
-  const vA = new THREE.Vector3();
-  const vB = new THREE.Vector3();
-  const vC = new THREE.Vector3();
-  const ab = new THREE.Vector3();
-  const ac = new THREE.Vector3();
-  const triNorm = new THREE.Vector3();
-
-  for (let t = 0; t < triCount; t++) {
-    const i0 = getIdx(t * 3);
-    const i1 = getIdx(t * 3 + 1);
-    const i2 = getIdx(t * 3 + 2);
-    vA.fromBufferAttribute(pos, i0);
-    vB.fromBufferAttribute(pos, i1);
-    vC.fromBufferAttribute(pos, i2);
-    ab.subVectors(vB, vA);
-    ac.subVectors(vC, vA);
-    triNorm.crossVectors(ab, ac);
-    faceNormal.add(triNorm);
-
-    const triVerts = [
-      [i0, i1, i2],
-      [i1, i2, i0],
-      [i2, i0, i1],
-    ];
-    for (const [a, b, opp] of triVerts) {
-      const lo = Math.min(a, b);
-      const hi = Math.max(a, b);
-      const key = `${lo}_${hi}`;
-      let rec = edgeMap.get(key);
-      if (!rec) {
-        rec = { a, b, opp, count: 0 };
-        edgeMap.set(key, rec);
-      }
-      rec.count += 1;
-    }
-  }
-
-  if (faceNormal.lengthSq() < 1e-10) return null;
-  faceNormal.normalize();
-
-  const boundaryEdges = [];
-  const vertNormalSum = new Map();
-  const edgeDir = new THREE.Vector3();
-  const outward = new THREE.Vector3();
-  const toOpp = new THREE.Vector3();
-
-  edgeMap.forEach((rec) => {
-    if (rec.count !== 1) return;
-    vA.fromBufferAttribute(pos, rec.a);
-    vB.fromBufferAttribute(pos, rec.b);
-    vC.fromBufferAttribute(pos, rec.opp);
-    edgeDir.subVectors(vB, vA);
-    outward.crossVectors(edgeDir, faceNormal);
-    if (outward.lengthSq() < 1e-10) return;
-    outward.normalize();
-    toOpp.subVectors(vC, vA);
-    if (outward.dot(toOpp) > 0) {
-      outward.negate();
-    }
-
-    boundaryEdges.push({ a: rec.a, b: rec.b });
-    for (const vi of [rec.a, rec.b]) {
-      let acc = vertNormalSum.get(vi);
-      if (!acc) {
-        acc = { sum: new THREE.Vector3(), count: 0 };
-        vertNormalSum.set(vi, acc);
-      }
-      acc.sum.add(outward);
-      acc.count += 1;
-    }
-  });
-
-  if (boundaryEdges.length === 0) return null;
-
-  const vertMiter = new Map();
-  vertNormalSum.forEach(({ sum, count }, vi) => {
-    const len = sum.length();
-    if (len > 1e-5) {
-      const miterScale = Math.min(2.0, count / len);
-      sum.multiplyScalar(miterScale / len);
-    }
-    vertMiter.set(vi, sum);
-  });
-
-  const positions = new Float32Array(boundaryEdges.length * 4 * 3);
-  const outlineNormals = new Float32Array(boundaryEdges.length * 4 * 3);
-  const indices = [];
-
-  for (let e = 0; e < boundaryEdges.length; e++) {
-    const { a, b } = boundaryEdges[e];
-    vA.fromBufferAttribute(pos, a);
-    vB.fromBufferAttribute(pos, b);
-    const nA = vertMiter.get(a);
-    const nB = vertMiter.get(b);
-    const base = e * 4;
-
-    positions.set([vA.x, vA.y, vA.z], (base + 0) * 3);
-    positions.set([vB.x, vB.y, vB.z], (base + 1) * 3);
-    positions.set([vA.x, vA.y, vA.z], (base + 2) * 3);
-    positions.set([vB.x, vB.y, vB.z], (base + 3) * 3);
-
-    outlineNormals.set([0, 0, 0], (base + 0) * 3);
-    outlineNormals.set([0, 0, 0], (base + 1) * 3);
-    outlineNormals.set([nA.x, nA.y, nA.z], (base + 2) * 3);
-    outlineNormals.set([nB.x, nB.y, nB.z], (base + 3) * 3);
-
-    indices.push(base, base + 2, base + 3, base, base + 3, base + 1);
-  }
-
-  const outlineGeo = new THREE.BufferGeometry();
-  outlineGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  outlineGeo.setAttribute(
-    "outlineNormal",
-    new THREE.BufferAttribute(outlineNormals, 3),
-  );
-  outlineGeo.setIndex(indices);
-  return outlineGeo;
-};
-
-/**
  * Builds the shared skinned geometry for all inner pages (pivot at x = 0 spine edge).
  */
 export const createSharedPageGeometry = (depth = PAGE_DEPTH) => {
@@ -323,141 +191,6 @@ export const updateSceneOutlines = (
     }
   }
 };
-
-/**
- * Splits potted plant geometries into two submesh index groups so pot and foliage
- * can take separate materials while keeping a single outline mesh.
- */
-export function splitPlantAndPotGeometry(geo, objectName) {
-  const pos = geo.getAttribute("position");
-  if (!pos) return null;
-
-  const index = geo.getIndex();
-  const triCount = Math.floor((index ? index.count : pos.count) / 3);
-  if (triCount === 0) return null;
-
-  const getVertexIndex = (slot) => (index ? index.getX(slot) : slot);
-  const potIndices = [];
-  const plantIndices = [];
-
-  if (objectName === "ZZPlant") {
-    const vertCount = pos.count;
-    const vertWeld = new Int32Array(vertCount);
-    const weldMap = new Map();
-    let minY = Infinity;
-    let seedWeld = 0;
-
-    for (let i = 0; i < vertCount; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const key = `${Math.round(x * 10000)}_${Math.round(y * 10000)}_${Math.round(z * 10000)}`;
-      let weldId = weldMap.get(key);
-      if (weldId === undefined) {
-        weldId = weldMap.size;
-        weldMap.set(key, weldId);
-      }
-      vertWeld[i] = weldId;
-      if (y < minY) {
-        minY = y;
-        seedWeld = weldId;
-      }
-    }
-
-    const weldToTris = Array.from({ length: weldMap.size }, () => []);
-    for (let t = 0; t < triCount; t++) {
-      const base = t * 3;
-      const wa = vertWeld[getVertexIndex(base)];
-      const wb = vertWeld[getVertexIndex(base + 1)];
-      const wc = vertWeld[getVertexIndex(base + 2)];
-      weldToTris[wa].push(t);
-      if (wb !== wa) weldToTris[wb].push(t);
-      if (wc !== wa && wc !== wb) weldToTris[wc].push(t);
-    }
-
-    const isPotWeld = new Uint8Array(weldMap.size);
-    const queue = [seedWeld];
-    isPotWeld[seedWeld] = 1;
-    for (let q = 0; q < queue.length; q++) {
-      const tris = weldToTris[queue[q]];
-      for (let j = 0; j < tris.length; j++) {
-        const base = tris[j] * 3;
-        for (let k = 0; k < 3; k++) {
-          const w = vertWeld[getVertexIndex(base + k)];
-          if (!isPotWeld[w]) {
-            isPotWeld[w] = 1;
-            queue.push(w);
-          }
-        }
-      }
-    }
-
-    for (let t = 0; t < triCount; t++) {
-      const base = t * 3;
-      const a = getVertexIndex(base);
-      const b = getVertexIndex(base + 1);
-      const c = getVertexIndex(base + 2);
-      const potVotes =
-        isPotWeld[vertWeld[a]] +
-        isPotWeld[vertWeld[b]] +
-        isPotWeld[vertWeld[c]];
-      const target = potVotes >= 2 ? potIndices : plantIndices;
-      target.push(a, b, c);
-    }
-  } else if (objectName === "geometry_0") {
-    for (let t = 0; t < triCount; t++) {
-      const base = t * 3;
-      const a = getVertexIndex(base);
-      const b = getVertexIndex(base + 1);
-      const c = getVertexIndex(base + 2);
-      const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
-      const cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
-      const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
-      const cr = Math.hypot(cx, cz);
-      const isPot = cr >= 0.14 ? cy <= -0.155 : cy <= -0.185;
-      const target = isPot ? potIndices : plantIndices;
-      target.push(a, b, c);
-    }
-  } else {
-    return null;
-  }
-
-  if (potIndices.length === 0 || plantIndices.length === 0) return null;
-
-  const splitGeo = geo.clone();
-  const totalCount = potIndices.length + plantIndices.length;
-  const IndexArray = pos.count > 65535 ? Uint32Array : Uint16Array;
-  const combined = new IndexArray(totalCount);
-  combined.set(potIndices, 0);
-  combined.set(plantIndices, potIndices.length);
-
-  splitGeo.setIndex(new THREE.BufferAttribute(combined, 1));
-  splitGeo.clearGroups();
-  splitGeo.addGroup(0, potIndices.length, 0);
-  splitGeo.addGroup(potIndices.length, plantIndices.length, 1);
-  return splitGeo;
-}
-
-const FURNITURE_AND_PLANT_ORDER = [
-  "Table_Side",
-  "Armchair_Green",
-  "Armchair_Blue",
-  "Armchair_Yellow",
-  "Bookshelf_1",
-  "Bookshelf_2",
-  "Chest",
-  "Plant_ZZ",
-  "Plant_Monstera_1",
-  "Plant_Monstera_2",
-  "Inkwell_Quills",
-  "Porcelain_Cup",
-  "Lamp",
-  "Cube.001",
-  "Cube.003",
-  "Cube",
-  "ZZPlant",
-  "geometry_0",
-];
 
 export const syncRendererShadows = (
   gl,
@@ -584,36 +317,19 @@ export const markTextureNeedsUpdate = (texture) => {
   texture.needsUpdate = true;
 };
 
-const scheduleMeshScaleIn = (
-  timeline,
-  entry,
-  { startTime, duration, ease },
-) => {
-  const proxy = { s: 0 };
-  timeline.to(
-    proxy,
-    {
-      s: 1,
-      duration,
-      ease,
-      onStart: () => {
-        entry.mesh.visible = true;
-      },
-      onUpdate: () => {
-        entry.mesh.scale
-          .copy(entry.baseScale)
-          .multiplyScalar(Math.max(0, proxy.s));
-      },
-      onComplete: () => {
-        entry.mesh.scale.copy(entry.baseScale);
-      },
-      onReverseComplete: () => {
-        entry.mesh.visible = false;
-        entry.mesh.scale.set(0, 0, 0);
-      },
-    },
-    startTime,
-  );
+export const updateRugWidth = (animEntries, rugWidth) => {
+  const rugEntry = animEntries?.find((e) => e.objectName === "Rug");
+  if (!rugEntry || !Number.isFinite(rugWidth)) return;
+  const prevBaseX = rugEntry.baseScale.x || 1;
+  const progress = rugEntry.mesh.visible ? rugEntry.mesh.scale.x / prevBaseX : 0;
+  rugEntry.baseScale.set(rugWidth, 1, rugWidth);
+  if (rugEntry.mesh.visible) {
+    rugEntry.mesh.scale.set(
+      rugWidth * progress,
+      progress,
+      rugWidth * progress,
+    );
+  }
 };
 
 /**
@@ -621,26 +337,29 @@ const scheduleMeshScaleIn = (
  * drops, then popping the table and carpet into place and animating floor pencil lines.
  * Returns `{ reverse, cleanup }` so the exact timeline can play backward via `reverse()`.
  */
+export const precompileSceneShaders = (
+  gl,
+  r3fScene,
+  camera,
+  animEntries,
+) => {
+  if (!gl || !r3fScene || !camera || !animEntries?.length) return;
+  const prevVisibility = animEntries.map((entry) => entry.mesh.visible);
+  for (const entry of animEntries) {
+    entry.mesh.visible = true;
+  }
+  gl.compile(r3fScene, camera);
+  animEntries.forEach((entry, index) => {
+    entry.mesh.visible = prevVisibility[index];
+  });
+};
+
 export const createSceneIntroTimeline = (
   animEntries,
   floorPencilUniforms,
   started = true,
-  onFloorPencilComplete = null,
+  onFloorPencilUpdate = null,
 ) => {
-  const carpetEntry = animEntries.find(
-    (e) => e.objectName === "Rug" || e.objectName === "Circle.001",
-  );
-  const tableEntry = animEntries.find(
-    (e) => e.objectName === "Table_Main" || e.objectName === "Circle",
-  );
-  const propEntries = animEntries
-    .filter((e) => e !== carpetEntry && e !== tableEntry)
-    .sort((a, b) => {
-      const ia = FURNITURE_AND_PLANT_ORDER.indexOf(a.objectName);
-      const ib = FURNITURE_AND_PLANT_ORDER.indexOf(b.objectName);
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-    });
-
   for (const entry of animEntries) {
     entry.mesh.visible = false;
     entry.mesh.scale.set(0, 0, 0);
@@ -669,40 +388,49 @@ export const createSceneIntroTimeline = (
       floorPencilUniforms.uDrawProgress,
       {
         value: 1,
-        duration: 15,
+        duration: 17,
         ease: "power3.out",
-        onComplete: () => {
-          onFloorPencilComplete?.();
+        onUpdate: () => {
+          onFloorPencilUpdate?.();
         },
       },
       0,
     );
-  } else {
-    onFloorPencilComplete?.();
   }
 
-  propEntries.forEach((entry, idx) => {
-    scheduleMeshScaleIn(sceneTl, entry, {
-      startTime: 1.8 + idx * 0.22,
-      duration: 0.85,
-      ease: "back.out(1.7)",
-    });
-  });
-
-  if (tableEntry) {
-    scheduleMeshScaleIn(sceneTl, tableEntry, {
-      startTime: 2.6,
-      duration: 0.75,
-      ease: "back.out(1.4)",
-    });
-  }
-
-  if (carpetEntry) {
-    scheduleMeshScaleIn(sceneTl, carpetEntry, {
-      startTime: 2,
-      duration: 0.75,
-      ease: "power2.out",
-    });
+  if (animEntries.length > 0) {
+    const sceneScaleProxy = { s: 0 };
+    sceneTl.to(
+      sceneScaleProxy,
+      {
+        s: 1,
+        duration: 1.0,
+        ease: "back.out(1.25)",
+        onStart: () => {
+          for (const entry of animEntries) {
+            entry.mesh.visible = true;
+          }
+        },
+        onUpdate: () => {
+          const factor = Math.max(0, sceneScaleProxy.s);
+          for (const entry of animEntries) {
+            entry.mesh.scale.copy(entry.baseScale).multiplyScalar(factor);
+          }
+        },
+        onComplete: () => {
+          for (const entry of animEntries) {
+            entry.mesh.scale.copy(entry.baseScale);
+          }
+        },
+        onReverseComplete: () => {
+          for (const entry of animEntries) {
+            entry.mesh.visible = false;
+            entry.mesh.scale.set(0, 0, 0);
+          }
+        },
+      },
+      2.0,
+    );
   }
 
   const reverse = ({ delaySceneSeconds = 3.9, onReverseComplete } = {}) => {

@@ -96,6 +96,12 @@ body {
   @apply text-sm text-gray-dark font-medium;
 }
 
+.filled-row-icon path {
+  transition:
+    fill 700ms ease-in-out,
+    stroke 700ms ease-in-out;
+}
+
 @utility active-row-p {
   @apply text-base text-text font-black;
 }

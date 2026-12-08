@@ -1,6 +1,6 @@
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const DESIGN_W = 1516;
 const DESIGN_H = 990;
@@ -14,6 +14,52 @@ const EDGE_CLOUD_SCALE = 0.85;
 const TRANSITION_ROTATE_DEG = 15;
 const TRANSITION_ROTATE_DELAY = 0.1;
 const TRANSITION_ROTATE_DURATION = 2.0;
+
+// Tight square slice around (CENTER_X, CENTER_Y) enclosing the centerpiece ring
+// and its radial flare paths so CSS rotation pivots around 50% 50% accurately.
+const CENTER_SLICE_HALF = 340;
+const CENTER_SLICE_SIZE = CENTER_SLICE_HALF * 2;
+const MAX_BAKE_DIMENSION = 2560;
+
+// Single-entry viewport cache avoids re-parsing the 1MB SVG on reverse/replay.
+let cachedBakeEntry = null;
+
+const loadSvgToCanvas = (svgElement, pixelWidth, pixelHeight) =>
+  new Promise((resolve, reject) => {
+    const serialized = new XMLSerializer().serializeToString(svgElement);
+    const blob = new Blob([serialized], {
+      type: "image/svg+xml;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          reject(new Error("2D context unavailable"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, pixelWidth, pixelHeight);
+        URL.revokeObjectURL(url);
+        resolve(canvas);
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        reject(err);
+      }
+    };
+
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+
+    img.src = url;
+  });
 
 const getViewportSize = () => ({
   width: typeof window !== "undefined" ? window.innerWidth : DESIGN_W,
@@ -30,49 +76,11 @@ const BeginningScene = ({
   ...props
 }) => {
   const [viewport, setViewport] = useState(getViewportSize);
-  const centerpieceRef = useRef(null);
-
-  useGSAP(
-    () => {
-      const target = centerpieceRef.current;
-      if (!target) return;
-      const svgOrigin = `${CENTER_X} ${CENTER_Y}`;
-
-      if (reversing) {
-        gsap.fromTo(
-          target,
-          { rotation: TRANSITION_ROTATE_DEG, svgOrigin },
-          {
-            rotation: 0,
-            duration: 2.3,
-            ease: "power2.out",
-          },
-        );
-        return;
-      }
-
-      if (!started) {
-        gsap.set(target, { rotation: 0, svgOrigin });
-        return;
-      }
-
-      gsap.fromTo(
-        target,
-        { rotation: 0, svgOrigin },
-        {
-          rotation: TRANSITION_ROTATE_DEG,
-          delay: TRANSITION_ROTATE_DELAY,
-          duration: TRANSITION_ROTATE_DURATION,
-          ease: "power2.in",
-        },
-      );
-    },
-    {
-      scope: centerpieceRef,
-      dependencies: [started, reversing, replayKey],
-      revertOnUpdate: true,
-    },
-  );
+  const svgRef = useRef(null);
+  const svgCenterpieceRef = useRef(null);
+  const staticCanvasRef = useRef(null);
+  const centerpieceCanvasRef = useRef(null);
+  const animStartedAtRef = useRef(null);
 
   useEffect(() => {
     if (propWidth && propHeight) return undefined;
@@ -83,6 +91,23 @@ const BeginningScene = ({
 
   const vw = propWidth || viewport.width;
   const vh = propHeight || viewport.height;
+  const dpr =
+    typeof window !== "undefined"
+      ? Math.min(2, window.devicePixelRatio || 1)
+      : 1;
+  const bakeScale = Math.min(dpr, MAX_BAKE_DIMENSION / Math.max(1, vw, vh));
+  const bakeKey = `${Math.round(vw)}x${Math.round(vh)}x${bakeScale.toFixed(2)}`;
+
+  const [bakedEntry, setBakedEntry] = useState(() =>
+    cachedBakeEntry?.key === bakeKey ? cachedBakeEntry : null,
+  );
+  const activeBakedEntry =
+    bakedEntry?.key === bakeKey
+      ? bakedEntry
+      : cachedBakeEntry?.key === bakeKey
+        ? cachedBakeEntry
+        : null;
+
   const aspect = Math.max(0.25, vw / Math.max(1, vh));
   const designAspect = DESIGN_W / DESIGN_H;
 
@@ -98,13 +123,228 @@ const BeginningScene = ({
   const bottomEdge = vbY + vbH;
   const leftHeightScale = vbH / DESIGN_H;
 
+  const pxPerSvgUnit = vw / vbW;
+  const centerCssX = (TARGET_CENTER_X - vbX) * pxPerSvgUnit;
+  const centerCssY = (TARGET_CENTER_Y - vbY) * pxPerSvgUnit;
+  const centerCssSize = CENTER_SLICE_SIZE * CENTER_SCALE * pxPerSvgUnit;
+
   const centerTransform = `translate(${TARGET_CENTER_X}, ${TARGET_CENTER_Y}) scale(${CENTER_SCALE}) translate(${-CENTER_X}, ${-CENTER_Y})`;
   const topRightTransform = `translate(${rightEdge}, ${topEdge}) scale(${EDGE_CLOUD_SCALE}) translate(${-DESIGN_W}, 0)`;
   const bottomRightTransform = `translate(${rightEdge}, ${bottomEdge}) scale(${EDGE_CLOUD_SCALE}) translate(${-DESIGN_W}, ${-DESIGN_H})`;
   const leftCloudTransform = `translate(${leftEdge}, ${DESIGN_H / 2}) scale(${EDGE_CLOUD_SCALE}, ${leftHeightScale}) translate(0, ${-DESIGN_H / 2})`;
 
+  const isBaked = activeBakedEntry !== null;
+
+  useEffect(() => {
+    if (cachedBakeEntry?.key === bakeKey) {
+      return undefined;
+    }
+
+    const svgEl = svgRef.current;
+    if (!svgEl) return undefined;
+
+    let cancelled = false;
+    const staticPxW = Math.max(1, Math.round(vw * bakeScale));
+    const staticPxH = Math.max(1, Math.round(vh * bakeScale));
+    const centerPxSize = Math.min(
+      1600,
+      Math.max(512, Math.round(centerCssSize * Math.max(2, bakeScale))),
+    );
+
+    const staticClone = svgEl.cloneNode(true);
+    staticClone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    staticClone.setAttribute("width", String(staticPxW));
+    staticClone.setAttribute("height", String(staticPxH));
+    const staticCenterpiece = staticClone.querySelector(
+      '[data-centerpiece="true"]',
+    );
+    staticCenterpiece?.remove();
+
+    const centerClone = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "svg",
+    );
+    centerClone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    centerClone.setAttribute("width", String(centerPxSize));
+    centerClone.setAttribute("height", String(centerPxSize));
+    centerClone.setAttribute(
+      "viewBox",
+      `${CENTER_X - CENTER_SLICE_HALF} ${CENTER_Y - CENTER_SLICE_HALF} ${CENTER_SLICE_SIZE} ${CENTER_SLICE_SIZE}`,
+    );
+    centerClone.setAttribute("fill", "none");
+
+    const defsEl = svgEl.querySelector("defs");
+    if (defsEl) {
+      centerClone.appendChild(defsEl.cloneNode(true));
+    }
+    const centerpieceEl = svgEl.querySelector('[data-centerpiece="true"]');
+    if (centerpieceEl) {
+      const pieceClone = centerpieceEl.cloneNode(true);
+      pieceClone.removeAttribute("transform");
+      pieceClone.removeAttribute("style");
+      pieceClone.removeAttribute("data-svg-origin");
+      centerClone.appendChild(pieceClone);
+    }
+
+    Promise.all([
+      loadSvgToCanvas(staticClone, staticPxW, staticPxH),
+      loadSvgToCanvas(centerClone, centerPxSize, centerPxSize),
+    ])
+      .then(([staticCanvas, centerCanvas]) => {
+        if (cancelled) return;
+        const entry = {
+          key: bakeKey,
+          staticCanvas,
+          centerCanvas,
+        };
+        cachedBakeEntry = entry;
+        setBakedEntry(entry);
+      })
+      .catch(() => {
+        // Fallback keeps inline SVG active if bitmap decode fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bakeKey, bakeScale, centerCssSize, vh, vw]);
+
+  useLayoutEffect(() => {
+    if (!isBaked || !activeBakedEntry) return;
+    const sDst = staticCanvasRef.current;
+    const cDst = centerpieceCanvasRef.current;
+    if (sDst && activeBakedEntry.staticCanvas) {
+      if (sDst.width !== activeBakedEntry.staticCanvas.width) {
+        sDst.width = activeBakedEntry.staticCanvas.width;
+      }
+      if (sDst.height !== activeBakedEntry.staticCanvas.height) {
+        sDst.height = activeBakedEntry.staticCanvas.height;
+      }
+      const sCtx = sDst.getContext("2d");
+      sCtx?.clearRect(0, 0, sDst.width, sDst.height);
+      sCtx?.drawImage(activeBakedEntry.staticCanvas, 0, 0);
+    }
+    if (cDst && activeBakedEntry.centerCanvas) {
+      if (cDst.width !== activeBakedEntry.centerCanvas.width) {
+        cDst.width = activeBakedEntry.centerCanvas.width;
+      }
+      if (cDst.height !== activeBakedEntry.centerCanvas.height) {
+        cDst.height = activeBakedEntry.centerCanvas.height;
+      }
+      const cCtx = cDst.getContext("2d");
+      cCtx?.clearRect(0, 0, cDst.width, cDst.height);
+      cCtx?.drawImage(activeBakedEntry.centerCanvas, 0, 0);
+    }
+  }, [activeBakedEntry, isBaked]);
+
+  useEffect(() => {
+    if (started && !reversing) {
+      if (animStartedAtRef.current === null) {
+        animStartedAtRef.current = performance.now();
+      }
+    } else {
+      animStartedAtRef.current = null;
+    }
+  }, [started, reversing, replayKey]);
+
+  useGSAP(
+    () => {
+      const target = isBaked
+        ? centerpieceCanvasRef.current
+        : svgCenterpieceRef.current;
+      if (!target) return;
+
+      const originProps = isBaked
+        ? { transformOrigin: "50% 50%", force3D: true }
+        : { svgOrigin: `${CENTER_X} ${CENTER_Y}` };
+
+      if (reversing) {
+        gsap.fromTo(
+          target,
+          { rotation: TRANSITION_ROTATE_DEG, ...originProps },
+          {
+            rotation: 0,
+            duration: 2.3,
+            ease: "power2.out",
+          },
+        );
+        return;
+      }
+
+      if (!started) {
+        gsap.set(target, { rotation: 0, ...originProps });
+        return;
+      }
+
+      const elapsedSec =
+        animStartedAtRef.current !== null
+          ? Math.max(0, (performance.now() - animStartedAtRef.current) / 1000)
+          : 0;
+      const delay = Math.max(0, TRANSITION_ROTATE_DELAY - elapsedSec);
+      const startTime = Math.max(0, elapsedSec - TRANSITION_ROTATE_DELAY);
+
+      const tween = gsap.fromTo(
+        target,
+        { rotation: 0, ...originProps },
+        {
+          rotation: TRANSITION_ROTATE_DEG,
+          delay,
+          duration: TRANSITION_ROTATE_DURATION,
+          ease: "power2.in",
+        },
+      );
+      if (startTime > 0 && startTime < TRANSITION_ROTATE_DURATION) {
+        tween.seek(startTime);
+      }
+    },
+    {
+      dependencies: [started, reversing, replayKey, isBaked],
+      revertOnUpdate: true,
+    },
+  );
+
+  if (isBaked) {
+    return (
+      <div
+        className={className}
+        style={{
+          position: "relative",
+          width: propWidth ?? "100%",
+          height: propHeight ?? "100%",
+          overflow: "hidden",
+          pointerEvents: "none",
+        }}
+      >
+        <canvas
+          ref={staticCanvasRef}
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            pointerEvents: "none",
+          }}
+        />
+        <canvas
+          ref={centerpieceCanvasRef}
+          style={{
+            position: "absolute",
+            left: `${centerCssX - centerCssSize / 2}px`,
+            top: `${centerCssY - centerCssSize / 2}px`,
+            width: `${centerCssSize}px`,
+            height: `${centerCssSize}px`,
+            transformOrigin: "50% 50%",
+            willChange: "transform",
+            pointerEvents: "none",
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <svg
+      ref={svgRef}
       width={propWidth ?? "100%"}
       height={propHeight ?? "100%"}
       viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
@@ -583,7 +823,7 @@ const BeginningScene = ({
           d="M1198.76 567.195L1198.52 564.525L1200.52 566.301C1202.24 567.822 1204.5 568.562 1206.78 568.358L1209.45 568.115L1207.68 570.121C1206.16 571.833 1205.42 574.094 1205.62 576.381L1205.86 579.051L1203.86 577.275C1202.15 575.755 1199.88 575.014 1197.6 575.219L1194.93 575.461L1196.7 573.456C1198.22 571.744 1198.97 569.482 1198.76 567.195Z"
           fill="#BF4394"
         />
-        <g ref={centerpieceRef}>
+        <g ref={svgCenterpieceRef} data-centerpiece="true">
           <circle
             cx={CENTER_X}
             cy={CENTER_Y}

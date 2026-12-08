@@ -57,6 +57,7 @@ const getLeadingColorKeys = (votes) => {
 const EMPTY_OCCUPANCY = { red: 0, green: 0, blue: 0 };
 
 let countdownTimerId = null;
+let nextVoteFeedbackId = 1;
 
 const stopCountdownTimer = () => {
   if (countdownTimerId) {
@@ -76,7 +77,11 @@ const ensureCountdownRunning = (set, get) => {
 
   countdownTimerId = setInterval(() => {
     const current = get();
-    if (!current.isVotingEnabled || current.rowStates.indexOf("active") === -1) {
+    if (
+      !current.isVotingEnabled ||
+      current.voteFeedback ||
+      current.rowStates.indexOf("active") === -1
+    ) {
       stopCountdownTimer();
       set({
         countdown: COUNTDOWN_SECONDS,
@@ -99,6 +104,7 @@ const ensureCountdownRunning = (set, get) => {
 export const useStoryStore = create((set, get) => ({
   rowStates: createInitialRowStates(),
   selectedOptions: createInitialSelectedOptions(),
+  rightRowIndex: 0,
   columnOptionIndices: createRowColumnOptionIndices(0),
   countdown: COUNTDOWN_SECONDS,
   hoveredColor: null,
@@ -106,6 +112,7 @@ export const useStoryStore = create((set, get) => ({
   isVotingEnabled: false,
   votes: createInitialVotes(),
   crowdOccupancy: { ...EMPTY_OCCUPANCY },
+  voteFeedback: null,
 
   setVotingEnabled: (enabled) => {
     const nextEnabled = Boolean(enabled);
@@ -127,7 +134,7 @@ export const useStoryStore = create((set, get) => ({
 
   setCrowdVotes: (occupancy, options = {}) => {
     const state = get();
-    if (!state.isVotingEnabled) return;
+    if (!state.isVotingEnabled || state.voteFeedback) return;
     const activeIdx = state.rowStates.indexOf("active");
     if (activeIdx === -1) return;
 
@@ -179,7 +186,7 @@ export const useStoryStore = create((set, get) => ({
   voteColor: (color) => {
     stopCountdownTimer();
     set((state) => {
-      if (!state.isVotingEnabled) {
+      if (!state.isVotingEnabled || state.voteFeedback) {
         return {
           countdown: COUNTDOWN_SECONDS,
           hoveredColor: null,
@@ -204,30 +211,95 @@ export const useStoryStore = create((set, get) => ({
       const chosenOptionIndex = matchingKey
         ? state.columnOptionIndices[matchingKey]
         : pickRandomMatchingOptionIndex(options, color);
-      const nextRowStates = getNextRowStates(state.rowStates, activeIdx);
-      const nextActiveIdx = nextRowStates.indexOf("active");
+      const isLastRound = activeIdx >= storyData.length - 1;
 
       return {
-        rowStates: nextRowStates,
-        selectedOptions: state.selectedOptions.map((selected, index) =>
-          index === activeIdx ? chosenOptionIndex : selected,
-        ),
-        columnOptionIndices:
-          nextActiveIdx !== -1
-            ? createRowColumnOptionIndices(nextActiveIdx)
-            : state.columnOptionIndices,
         countdown: COUNTDOWN_SECONDS,
         hoveredColor: null,
         isCountingDown: false,
         votes: createInitialVotes(),
         crowdOccupancy: { ...EMPTY_OCCUPANCY },
+        voteFeedback: {
+          id: nextVoteFeedbackId++,
+          rowIndex: activeIdx,
+          optionIndex: chosenOptionIndex,
+          colorKey: matchingKey ?? "red",
+          isLastRound,
+          committed: false,
+        },
+      };
+    });
+  },
+
+  commitSelectedOption: (feedbackId) => {
+    set((state) => {
+      const feedback = state.voteFeedback;
+      if (!feedback || feedback.committed) return state;
+      if (feedbackId != null && feedback.id !== feedbackId) return state;
+
+      const { rowIndex, optionIndex } = feedback;
+      const nextRowStates = state.rowStates.map((status, index) =>
+        index === rowIndex ? "filled-in" : status,
+      );
+
+      return {
+        rowStates: nextRowStates,
+        selectedOptions: state.selectedOptions.map((selected, index) =>
+          index === rowIndex ? optionIndex : selected,
+        ),
+        voteFeedback: { ...feedback, committed: true },
+      };
+    });
+  },
+
+  prepareNextRightRound: (feedbackId) => {
+    set((state) => {
+      const feedback = state.voteFeedback;
+      if (!feedback || feedback.isLastRound || feedback.rightPrepared) {
+        return state;
+      }
+      if (feedbackId != null && feedback.id !== feedbackId) return state;
+
+      const nextRowIndex = feedback.rowIndex + 1;
+      if (nextRowIndex >= storyData.length) return state;
+
+      return {
+        rightRowIndex: nextRowIndex,
+        columnOptionIndices: createRowColumnOptionIndices(nextRowIndex),
+        voteFeedback: { ...feedback, rightPrepared: true },
+      };
+    });
+  },
+
+  completeVoteTransition: (feedbackId) => {
+    set((state) => {
+      const feedback = state.voteFeedback;
+      if (!feedback) return state;
+      if (feedbackId != null && feedback.id !== feedbackId) {
+        return state;
+      }
+      const nextRowIndex = feedback.rowIndex + 1;
+      const nextRowStates =
+        !feedback.isLastRound && nextRowIndex < storyData.length
+          ? state.rowStates.map((status, index) =>
+              index === nextRowIndex ? "active" : status,
+            )
+          : state.rowStates;
+
+      return {
+        rowStates: nextRowStates,
+        rightRowIndex:
+          !feedback.isLastRound && nextRowIndex < storyData.length
+            ? nextRowIndex
+            : -1,
+        voteFeedback: null,
       };
     });
   },
 
   voteRandom: () => {
     const state = get();
-    if (!state.isVotingEnabled) return;
+    if (!state.isVotingEnabled || state.voteFeedback) return;
     const activeIdx = state.rowStates.indexOf("active");
     if (activeIdx === -1) return;
     const randomKey = VOTE_KEYS[Math.floor(Math.random() * VOTE_KEYS.length)];
@@ -242,12 +314,14 @@ export const useStoryStore = create((set, get) => ({
         return {
           rowStates: createInitialRowStates(),
           selectedOptions: createInitialSelectedOptions(),
+          rightRowIndex: 0,
           columnOptionIndices: createRowColumnOptionIndices(0),
           countdown: COUNTDOWN_SECONDS,
           hoveredColor: null,
           isCountingDown: false,
           votes: createInitialVotes(),
           crowdOccupancy: { ...EMPTY_OCCUPANCY },
+          voteFeedback: null,
         };
       }
 
@@ -256,6 +330,7 @@ export const useStoryStore = create((set, get) => ({
 
       return {
         rowStates: nextRowStates,
+        rightRowIndex: nextActiveIdx,
         columnOptionIndices:
           nextActiveIdx !== -1
             ? createRowColumnOptionIndices(nextActiveIdx)
@@ -265,6 +340,7 @@ export const useStoryStore = create((set, get) => ({
         isCountingDown: false,
         votes: createInitialVotes(),
         crowdOccupancy: { ...EMPTY_OCCUPANCY },
+        voteFeedback: null,
       };
     });
   },
@@ -274,12 +350,14 @@ export const useStoryStore = create((set, get) => ({
     set({
       rowStates: createInitialRowStates(),
       selectedOptions: createInitialSelectedOptions(),
+      rightRowIndex: 0,
       columnOptionIndices: createRowColumnOptionIndices(0),
       countdown: COUNTDOWN_SECONDS,
       hoveredColor: null,
       isCountingDown: false,
       votes: createInitialVotes(),
       crowdOccupancy: { ...EMPTY_OCCUPANCY },
+      voteFeedback: null,
     });
   },
 }));

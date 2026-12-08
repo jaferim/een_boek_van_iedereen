@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { useGSAP } from "@gsap/react";
+import gsap from "gsap";
 import LineDivider from "./svgs/misc/LineDivider";
 import storyData, { badgeShapes } from "../utils/data";
 import useStoryStore from "../store/useStoryStore";
@@ -66,13 +67,182 @@ const VOTE_COLUMNS = [
   },
 ];
 
-export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
-  useGSAP(() => {});
-  const activeRowIndex = useStoryStore((state) =>
-    state.rowStates.indexOf("active"),
+const VOTE_COLOR_BG_CLASS = {
+  red: "bg-red",
+  blue: "bg-blue",
+  green: "bg-green",
+};
+
+const VoteChoiceFeedback = ({
+  feedback,
+  onCommitSelected,
+  onPrepareRight,
+  onComplete,
+}) => {
+  const containerRef = useRef(null);
+  const bgRef = useRef(null);
+  const iconRef = useRef(null);
+  const hoverRef = useRef(null);
+  const option = storyData[feedback.rowIndex]?.options?.[feedback.optionIndex];
+  const ChosenIcon = option?.progressIcon;
+  const bgClass = VOTE_COLOR_BG_CLASS[feedback.colorKey] ?? "bg-red";
+
+  useGSAP(
+    () => {
+      const tl = gsap.timeline({
+        onComplete: () => {
+          if (!feedback.isLastRound) {
+            onComplete(feedback.id);
+          }
+        },
+      });
+
+      gsap.set(hoverRef.current, {
+        y: 0,
+        rotation: 0,
+        transformOrigin: "center center",
+      });
+
+      tl.call(() => onCommitSelected(feedback.id), null, 0);
+
+      tl.fromTo(
+        bgRef.current,
+        { clipPath: "circle(0% at 50% 100%)" },
+        {
+          clipPath: "circle(135% at 50% 100%)",
+          duration: 0.9,
+          ease: "power3.out",
+        },
+        0,
+      );
+
+      tl.call(
+        () => {
+          if (!hoverRef.current) return;
+          gsap.to(hoverRef.current, {
+            y: -8,
+            rotation: -3.5,
+            duration: 1.1,
+            ease: "sine.out",
+            transformOrigin: "center center",
+            onComplete: () => {
+              if (!hoverRef.current) return;
+              gsap.fromTo(
+                hoverRef.current,
+                { y: -8, rotation: -3.5, transformOrigin: "center center" },
+                {
+                  y: 8,
+                  rotation: 3.5,
+                  duration: 2.2,
+                  ease: "sine.inOut",
+                  repeat: -1,
+                  yoyo: true,
+                  transformOrigin: "center center",
+                },
+              );
+            },
+          });
+        },
+        null,
+        0.35,
+      );
+
+      tl.fromTo(
+        iconRef.current,
+        {
+          y: 950,
+          scale: 0.25,
+          rotation: -18,
+          transformOrigin: "center center",
+        },
+        {
+          y: 0,
+          scale: 1,
+          rotation: 0,
+          duration: 0.85,
+          ease: "power3.out",
+        },
+        0.35,
+      );
+
+      if (feedback.isLastRound) {
+        return;
+      }
+
+      tl.call(() => onPrepareRight(feedback.id), null, "+=3.6");
+
+      tl.to(iconRef.current, {
+        y: -950,
+        scale: 0.25,
+        rotation: 18,
+        duration: 0.85,
+        ease: "power3.in",
+      });
+
+      tl.set(
+        bgRef.current,
+        { clipPath: "circle(135% at 50% 0%)" },
+        "<0.15",
+      );
+
+      tl.to(
+        bgRef.current,
+        {
+          clipPath: "circle(0% at 50% 0%)",
+          duration: 0.95,
+          ease: "power3.in",
+        },
+        "<",
+      );
+    },
+    {
+      scope: containerRef,
+      dependencies: [
+        feedback.id,
+        feedback.isLastRound,
+        onCommitSelected,
+        onPrepareRight,
+        onComplete,
+      ],
+      revertOnUpdate: true,
+    },
   );
-  const hasActiveRow = activeRowIndex !== -1;
-  const activeShape = hasActiveRow ? storyData[activeRowIndex]?.shape : null;
+
+  return (
+    <div
+      ref={containerRef}
+      className="absolute inset-0 z-10 overflow-hidden pointer-events-none"
+    >
+      <div
+        ref={bgRef}
+        className={`absolute inset-0 ${bgClass}`}
+        style={{ clipPath: "circle(0% at 50% 100%)" }}
+      />
+      <div className="absolute inset-0 flex items-center justify-center">
+        <div ref={iconRef} className="w-[540px]">
+          <div ref={hoverRef} className="w-full">
+            {ChosenIcon && <ChosenIcon />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
+  const voteFeedback = useStoryStore((state) => state.voteFeedback);
+  const commitSelectedOption = useStoryStore(
+    (state) => state.commitSelectedOption,
+  );
+  const prepareNextRightRound = useStoryStore(
+    (state) => state.prepareNextRightRound,
+  );
+  const completeVoteTransition = useStoryStore(
+    (state) => state.completeVoteTransition,
+  );
+  const rightRowIndex = useStoryStore((state) => state.rightRowIndex);
+  const hasRightRow = rightRowIndex >= 0 && rightRowIndex < storyData.length;
+  const activeShape = hasRightRow ? storyData[rightRowIndex]?.shape : null;
   const progressShapeClass = SHAPE_PROGRESS_TOP_CLASS[activeShape] ?? "";
   const columnOptionIndices = useStoryStore(
     (state) => state.columnOptionIndices,
@@ -136,24 +306,25 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
     );
   }
 
-  if (!hasActiveRow) {
+  if (!hasRightRow && !voteFeedback) {
     return null;
   }
 
   return (
     <div
-      className={`flex justify-between gap-4 relative ${isFadingOut ? "book-spread-fade-out" : "book-spread-fade-in"}`}
+      className={`flex justify-between gap-4 relative overflow-hidden ${isFadingOut ? "book-spread-fade-out" : "book-spread-fade-in"}`}
       style={sharedStyle}
     >
-      {VOTE_COLUMNS.map(
+      {hasRightRow &&
+        VOTE_COLUMNS.map(
         ({ key, strokeClass, bgClass, textClass, borderClass, label }) => {
           const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
           const heightPercent =
             MIN_VISIBLE_BAR_PERCENT +
             (voteShare / 100) * (100 - MIN_VISIBLE_BAR_PERCENT);
           const activeOption =
-            hasActiveRow && storyData[activeRowIndex]?.options
-              ? storyData[activeRowIndex].options[columnOptionIndices[key]]
+            hasRightRow && storyData[rightRowIndex]?.options
+              ? storyData[rightRowIndex].options[columnOptionIndices[key]]
               : null;
           const ColumnIcon = activeOption?.progressIcon;
           const iconLabel = activeOption?.label;
@@ -189,8 +360,35 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
           );
         },
       )}
+      {voteFeedback && (
+        <VoteChoiceFeedback
+          key={voteFeedback.id}
+          feedback={voteFeedback}
+          onCommitSelected={commitSelectedOption}
+          onPrepareRight={prepareNextRightRound}
+          onComplete={completeVoteTransition}
+        />
+      )}
     </div>
   );
+};
+
+const FLASH_COLOR_CLASSES = {
+  red: {
+    fill: "fill-red",
+    stroke: "stroke-red",
+    text: "!text-red",
+  },
+  blue: {
+    fill: "fill-blue",
+    stroke: "stroke-blue",
+    text: "!text-blue",
+  },
+  green: {
+    fill: "fill-green",
+    stroke: "stroke-green",
+    text: "!text-green",
+  },
 };
 
 const PageRow = ({ index, options, iconSize, type, shape }) => {
@@ -200,6 +398,37 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
   const selectedIndex = useStoryStore(
     (state) => state.selectedOptions[index] ?? 0,
   );
+  const voteFeedback = useStoryStore((state) => state.voteFeedback);
+  const slotRef = useRef(null);
+
+  const isFinalStoryReveal = Boolean(voteFeedback?.isLastRound);
+  const isLatestAddition = Boolean(
+    voteFeedback && voteFeedback.rowIndex === index && status === "filled-in",
+  );
+
+  useGSAP(
+    () => {
+      if (status !== "filled-in" || !slotRef.current) {
+        return;
+      }
+      gsap.fromTo(
+        slotRef.current,
+        { scale: 0, opacity: 0 },
+        {
+          scale: 1,
+          opacity: 1,
+          duration: 1.2,
+          ease: "elastic.out(1, 0.65)",
+          transformOrigin: "left center",
+        },
+      );
+    },
+    {
+      scope: slotRef,
+      dependencies: [status],
+    },
+  );
+
   const {
     icon: Icon,
     color,
@@ -208,10 +437,34 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
   } = options[selectedIndex] ?? options[0];
 
   if (status === "active") {
-    return <ActiveSlot text={text} shape={shape} defaultColor={color} />;
+    return (
+      <ActiveSlot
+        text={text}
+        shape={shape}
+        defaultColor={color}
+        animateIn={index > 0}
+      />
+    );
   }
 
   const isIncomplete = status === "incomplete";
+  const flashPalette =
+    FLASH_COLOR_CLASSES[voteFeedback?.colorKey] ?? FLASH_COLOR_CLASSES.red;
+  const innerColorClass = isLatestAddition
+    ? flashPalette.fill
+    : isFinalStoryReveal
+      ? "fill-text"
+      : "fill-gray-dark";
+  const strokeColorClass = isLatestAddition
+    ? flashPalette.stroke
+    : isFinalStoryReveal
+      ? "stroke-text"
+      : "stroke-gray-dark";
+  const textColorClass = isLatestAddition
+    ? flashPalette.text
+    : isFinalStoryReveal
+      ? "!text-text"
+      : "";
 
   return (
     <div className="flex flex-col gap-y-6">
@@ -219,37 +472,48 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
         aria-hidden={isIncomplete || undefined}
         className={`flex gap-3 items-center flex-wrap ${isIncomplete ? "invisible" : ""}`}
       >
-        <p className="filled-row-p shrink-0">{text}</p>
-        <Slot
-          icon={
-            Icon && (
-              <Icon
-                fillColor={"fill-bg"}
-                innerColor={"fill-gray-dark"}
-                strokeColor={"stroke-gray-dark"}
-              />
-            )
-          }
-          type={type}
-          slotText={slotText}
-          iconSize={iconSize}
-        />
+        <p
+          className={`filled-row-p shrink-0 transition-colors duration-700 ease-in-out ${textColorClass}`}
+        >
+          {text}
+        </p>
+        <div ref={slotRef} className="shrink-0">
+          <Slot
+            icon={
+              Icon && (
+                <Icon
+                  fillColor={"fill-bg"}
+                  innerColor={innerColorClass}
+                  strokeColor={strokeColorClass}
+                />
+              )
+            }
+            type={type}
+            slotText={slotText}
+            iconSize={iconSize}
+            textColorClass={textColorClass}
+          />
+        </div>
       </div>
       <LineDivider strokeColor={"stroke-gray-dark"} />
     </div>
   );
 };
 
-const Slot = ({ icon, slotText, iconSize, type }) => {
+const Slot = ({ icon, slotText, iconSize, type, textColorClass = "" }) => {
   return (
     <div className="flex gap-2 items-center shrink-0">
       <div
-        className={`${iconSize} aspect-square ${type === "ending" ? "flex items-center" : ""} relative z-1`}
+        className={`${iconSize} aspect-square ${type === "ending" ? "flex items-center" : ""} relative z-1 filled-row-icon`}
       >
         {icon}
       </div>
       <div className="slot-border inline-block -ml-12 pl-6.5 relative z-0">
-        <p className="filled-row-p">{slotText}</p>
+        <p
+          className={`filled-row-p transition-colors duration-700 ease-in-out ${textColorClass}`}
+        >
+          {slotText}
+        </p>
       </div>
     </div>
   );
@@ -264,7 +528,12 @@ const ActiveSlot = ({
   text,
   shape = "square",
   defaultColor = "var(--color-red)",
+  animateIn = false,
 }) => {
+  const containerRef = useRef(null);
+  const textRef = useRef(null);
+  const timerRef = useRef(null);
+  const bannerRef = useRef(null);
   const bannerClipId = useId();
   const badgeClipId = useId();
   const badgeShape =
@@ -274,8 +543,54 @@ const ActiveSlot = ({
   const hoveredColor = useStoryStore((state) => state.hoveredColor);
   const color = hoveredColor ?? defaultColor;
 
+  useGSAP(
+    () => {
+      if (!animateIn || !textRef.current || !timerRef.current || !bannerRef.current) {
+        return;
+      }
+      const tl = gsap.timeline();
+      tl.fromTo(
+        textRef.current,
+        { scale: 0, opacity: 0, transformOrigin: "left center" },
+        {
+          scale: 1,
+          opacity: 1,
+          duration: 0.9,
+          ease: "elastic.out(1, 0.72)",
+          transformOrigin: "left center",
+        },
+        0,
+      );
+      tl.fromTo(
+        timerRef.current,
+        { scale: 0, opacity: 0, transformOrigin: "left center" },
+        {
+          scale: 1,
+          opacity: 1,
+          duration: 0.95,
+          ease: "elastic.out(1, 0.72)",
+          transformOrigin: "left center",
+        },
+        0.25,
+      );
+      tl.fromTo(
+        bannerRef.current,
+        { scaleX: 0, opacity: 0, transformOrigin: "left center" },
+        {
+          scaleX: 1,
+          opacity: 1,
+          duration: 1.0,
+          ease: "elastic.out(1, 0.72)",
+          transformOrigin: "left center",
+        },
+        0.3,
+      );
+    },
+    { scope: containerRef, dependencies: [animateIn] },
+  );
+
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={containerRef} className="flex flex-col gap-5">
       <svg width="0" height="0" aria-hidden="true" className="absolute">
         <defs>
           <clipPath id={bannerClipId} clipPathUnits="objectBoundingBox">
@@ -286,9 +601,12 @@ const ActiveSlot = ({
           </clipPath>
         </defs>
       </svg>
-      <p className="active-row-p">{text}...</p>
+      <p ref={textRef} className="active-row-p">
+        {text}...
+      </p>
       <div className="flex items-center">
         <div
+          ref={timerRef}
           className={`shrink-0 ${badgeShape.width} ${badgeShape.aspectClass} bg-bg relative flex items-center justify-center z-1`}
           style={{ clipPath: `url(#${badgeClipId})` }}
         >
@@ -309,6 +627,7 @@ const ActiveSlot = ({
           </p>
         </div>
         <div
+          ref={bannerRef}
           className="w-full -ml-12 flex items-center justify-center relative z-0"
           style={{
             backgroundColor: color,
