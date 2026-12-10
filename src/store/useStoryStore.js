@@ -345,6 +345,24 @@ export const useStoryStore = create((set, get) => ({
     });
   },
 
+  completeStoryRandom: () => {
+    stopCountdownTimer();
+    set({
+      rowStates: storyData.map(() => "filled-in"),
+      selectedOptions: storyData.map((row) =>
+        Math.floor(Math.random() * row.options.length),
+      ),
+      rightRowIndex: -1,
+      columnOptionIndices: [],
+      countdown: COUNTDOWN_SECONDS,
+      hoveredColor: null,
+      isCountingDown: false,
+      votes: createInitialVotes(),
+      crowdOccupancy: { ...EMPTY_OCCUPANCY },
+      voteFeedback: null,
+    });
+  },
+
   resetRows: () => {
     stopCountdownTimer();
     set({

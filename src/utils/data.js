@@ -142,7 +142,7 @@ export const storyData = [
         progressIcon: BookshelfOriginal,
         color: "var(--color-green)",
         slotText: "een oude bibliotheek.",
-        label: "een bibliotheek",
+        label: "in een bibliotheek",
         text: "In",
       },
       {
@@ -150,7 +150,7 @@ export const storyData = [
         progressIcon: MoonOriginal,
         color: "var(--color-blue)",
         slotText: "op de maan.",
-        label: "de maan",
+        label: "op de maan",
         text: "Ver weg",
       },
       {
@@ -158,7 +158,7 @@ export const storyData = [
         progressIcon: OceanOriginal,
         color: "var(--color-blue)",
         slotText: "een diepe oceaan.",
-        label: "het oceaan",
+        label: "in een oceaan",
         text: "In",
       },
       {
@@ -166,7 +166,7 @@ export const storyData = [
         progressIcon: CastleOriginal,
         color: "var(--color-red)",
         slotText: "een groot kasteel.",
-        label: "een kasteel",
+        label: "in een kasteel",
         text: "In",
       },
       {
@@ -174,7 +174,7 @@ export const storyData = [
         progressIcon: CityOriginal,
         color: "var(--color-red)",
         slotText: "een drukke stad.",
-        label: "een stad",
+        label: "in een stad",
         text: "In",
       },
     ],

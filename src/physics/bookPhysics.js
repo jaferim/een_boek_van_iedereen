@@ -7,6 +7,7 @@ import {
   BOOK_POSITION,
   BOOK_ROTATION_Z,
   BOOK_TABLE_SCALE,
+  BOOKLET_TABLE_SCALE,
   CAMERA_CLOSE_VECTOR,
   CAMERA_OVERHEAD_HEIGHT,
   CAMERA_OVERHEAD_VECTOR,
@@ -14,6 +15,7 @@ import {
   COVER_DEPTH,
   COVER_OUTLINE_BASE,
   COVER_OVERHANG,
+  PAGE_DEPTH,
   PAGE_HEIGHT,
   PAGE_WIDTH,
   SPINE_WIDTH,
@@ -27,8 +29,6 @@ const CAMERA_FOLLOW_DURATION = 7.4;
 const BOOK_DROP_DELAY = 2.45;
 const BOOK_DROP_HEIGHT = CAMERA_OVERHEAD_HEIGHT + 0.35;
 const BOOK_OPEN_DURATION = 1.65;
-const REVERSE_CAMERA_DURATION = CAMERA_FOLLOW_DURATION / 0.8;
-const REVERSE_COMPLETE_TAIL = CAMERA_ZOOM_DELAY / 0.8;
 
 const SVG_PLANE_POS = (() => {
   const dir = CAMERA_TARGET_VECTOR.clone()
@@ -455,140 +455,114 @@ export const useBookDropPhysics = ({
       sim.bookSettled = true;
     }
 
-    const fromOffset = camera.position.clone().sub(CAMERA_TARGET_VECTOR);
-    const fromDist = Math.max(0.05, fromOffset.length());
-    const fromDir = fromOffset.clone().divideScalar(fromDist);
-
-    const toOffset = CAMERA_OVERHEAD_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
-    const toDist = Math.max(0.05, toOffset.length());
-    const toDir = toOffset.clone().divideScalar(toDist);
-
-    const currDir = new THREE.Vector3();
-    const camForward = new THREE.Vector3();
-    const toSvgPlane = new THREE.Vector3();
-    let reenteredBeginning = false;
     let isReverted = false;
-    let tailCall = null;
 
-    const scaleProxy = { s: 1 };
-    const scaleTween = gsap.to(scaleProxy, {
-      s: 0,
-      duration: 0.47,
-      delay: 4.08,
-      ease: "back.in(1.4)",
-      onUpdate: () => {
-        if (isReverted) return;
-        if (groupRef.current) {
-          groupRef.current.scale.setScalar(
-            Math.max(0, scaleProxy.s) * BOOK_TABLE_SCALE,
-          );
-        }
-        invalidate();
-      },
-      onComplete: () => {
-        if (isReverted) return;
-        if (groupRef.current) {
-          groupRef.current.visible = false;
-          groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
-        }
-        if (opennessRef) {
-          opennessRef.current = 0;
-        }
-        opennessApplyRef?.current?.(0);
-        callbacksRef.current.onOpennessUiSync?.(0);
-        callbacksRef.current.onBookOutOfSightReset?.();
-        invalidate();
-      },
+    const flyWorld = new CANNON.World({
+      gravity: new CANNON.Vec3(0, -9.82, 0),
     });
+    const flyTableMat = new CANNON.Material("flyTable");
+    const flyBookMat = new CANNON.Material("flyBook");
+    flyWorld.addContactMaterial(
+      new CANNON.ContactMaterial(flyTableMat, flyBookMat, {
+        friction: 0,
+        restitution: 0,
+      }),
+    );
+    const flyTableBody = new CANNON.Body({ mass: 0, material: flyTableMat });
+    flyTableBody.addShape(new CANNON.Plane());
+    flyTableBody.position.set(0, TABLE_TOP_Y, 0);
+    flyTableBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    flyWorld.addBody(flyTableBody);
 
-    const revProxy = { t: 0 };
-    const revTween = gsap.to(revProxy, {
-      t: 1,
-      duration: REVERSE_CAMERA_DURATION,
-      ease: "power3.inOut",
-      onUpdate: () => {
-        if (isReverted) return;
-        const dist = fromDist * Math.pow(toDist / fromDist, revProxy.t);
-        currDir.copy(fromDir).lerp(toDir, revProxy.t).normalize();
-        camera.position
-          .copy(CAMERA_TARGET_VECTOR)
-          .addScaledVector(currDir, dist);
-        if (controls) {
-          controls.target.copy(CAMERA_TARGET_VECTOR);
-          controls.update();
-        } else {
-          camera.lookAt(CAMERA_TARGET_VECTOR);
-        }
-        if (!reenteredBeginning && revProxy.t > 0.935) {
-          camForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
-          toSvgPlane.copy(SVG_PLANE_POS).sub(camera.position);
-          if (toSvgPlane.dot(camForward) > 0.05) {
-            reenteredBeginning = true;
-            callbacksRef.current.onBeginningReenter?.();
-          }
-        }
-        invalidate();
-      },
-      onComplete: () => {
-        if (isReverted) return;
-        setCameraPose(
-          camera,
-          controls,
-          CAMERA_OVERHEAD_VECTOR,
-          CAMERA_TARGET_VECTOR,
+    const flyBody = new CANNON.Body({
+      mass: 1.6,
+      material: flyBookMat,
+      shape: new CANNON.Box(BOOK_CLOSED_HALF_EXTENTS),
+      linearDamping: 0,
+      angularDamping: 0,
+    });
+    flyBody.angularFactor.set(0, 1, 0);
+    flyBody.updateMassProperties();
+    flyBody.position.set(BOOK_POSITION[0], BOOK_POSITION[1], BOOK_POSITION[2]);
+    flyBody.quaternion.set(
+      BOOK_YAW_QUAT.x,
+      BOOK_YAW_QUAT.y,
+      BOOK_YAW_QUAT.z,
+      BOOK_YAW_QUAT.w,
+    );
+    flyBody.velocity.set(0, 0, 0);
+    flyBody.angularVelocity.set(0, 0, 0);
+    flyWorld.addBody(flyBody);
+
+    let flyElapsed = 0;
+    let flyResetDone = false;
+    const finishFlyOff = () => {
+      if (flyResetDone || isReverted) return;
+      flyResetDone = true;
+      if (groupRef.current) {
+        groupRef.current.visible = false;
+        groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
+      }
+      if (opennessRef) {
+        opennessRef.current = 0;
+      }
+      opennessApplyRef?.current?.(0);
+      callbacksRef.current.onOpennessUiSync?.(0);
+      callbacksRef.current.onBookOutOfSightReset?.();
+      invalidate();
+    };
+
+    const stepFlyOff = (_time, deltaMs) => {
+      if (isReverted || flyResetDone) return;
+      const dt = Math.min((deltaMs || 16.67) / 1000, 0.05);
+      flyElapsed += dt;
+      const u = Math.min(1, flyElapsed / 1.85);
+      const easeIn = u * u;
+      flyBody.velocity.set(-1.65 * easeIn, 0, 1.32 * easeIn);
+      flyBody.angularVelocity.set(0, 0.55 * easeIn, 0);
+      flyWorld.step(1 / 60, dt, 3);
+      if (groupRef.current) {
+        groupRef.current.position.set(
+          flyBody.position.x,
+          flyBody.position.y,
+          flyBody.position.z,
         );
-        if (!reenteredBeginning) {
-          reenteredBeginning = true;
-          callbacksRef.current.onBeginningReenter?.();
-        }
-        if (groupRef.current) {
-          groupRef.current.visible = true;
-          groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
-          groupRef.current.position.set(
-            BOOK_POSITION[0],
-            BOOK_POSITION[1] + BOOK_DROP_HEIGHT,
-            BOOK_POSITION[2],
-          );
-          groupRef.current.quaternion
-            .copy(BOOK_DROP_INIT_TILT)
-            .multiply(BOOK_BASE_QUAT);
-        }
-        invalidate();
-        tailCall = gsap.delayedCall(REVERSE_COMPLETE_TAIL, () => {
-          tailCall = null;
-          if (isReverted) return;
-          callbacksRef.current.onReverseComplete?.();
-        });
-      },
-    });
+        const q = flyBody.quaternion;
+        tempBodyQuatRef.current.set(q.x, q.y, q.z, q.w);
+        groupRef.current.quaternion
+          .copy(tempBodyQuatRef.current)
+          .multiply(BOOK_YAW_INV_QUAT)
+          .multiply(BOOK_BASE_QUAT);
+      }
+      invalidate();
+      const slideDist = Math.hypot(
+        flyBody.position.x - BOOK_POSITION[0],
+        flyBody.position.z - BOOK_POSITION[2],
+      );
+      if (slideDist > 1.0 || flyElapsed >= 1.95) {
+        finishFlyOff();
+      }
+    };
+    gsap.ticker.add(stepFlyOff);
 
     return () => {
       isReverted = true;
-      scaleTween.kill();
-      revTween.kill();
-      tailCall?.kill();
-      tailCall = null;
+      gsap.ticker.remove(stepFlyOff);
       if (bookGroup) {
         bookGroup.visible = true;
         bookGroup.scale.setScalar(BOOK_TABLE_SCALE);
       }
     };
-  }, [
-    camera,
-    controls,
-    groupRef,
-    invalidate,
-    opennessApplyRef,
-    opennessRef,
-    reversing,
-  ]);
+  }, [groupRef, invalidate, opennessApplyRef, opennessRef, reversing]);
 
   useEffect(() => {
     if (manualOpenKey === 0) return;
     const sim = simRef.current;
     if (sim) {
+      sim.tl?.kill();
       sim.openTween?.kill();
       sim.bookSettled = true;
+      sim.cameraSettled = true;
     }
     if (groupRef.current) {
       groupRef.current.position.set(
@@ -598,7 +572,176 @@ export const useBookDropPhysics = ({
       );
       groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
     }
+    setCameraPose(camera, controls, CAMERA_CLOSE_VECTOR, CAMERA_TARGET_VECTOR);
     opennessApplyRef?.current?.(opennessRef?.current ?? 0);
     invalidate();
-  }, [groupRef, invalidate, manualOpenKey, opennessApplyRef, opennessRef]);
+  }, [
+    camera,
+    controls,
+    groupRef,
+    invalidate,
+    manualOpenKey,
+    opennessApplyRef,
+    opennessRef,
+  ]);
+};
+
+const BOOKLET_HALF_EXTENTS = new CANNON.Vec3(
+  PAGE_WIDTH * BOOKLET_TABLE_SCALE * 0.5,
+  PAGE_DEPTH * 0.15 * BOOKLET_TABLE_SCALE,
+  PAGE_HEIGHT * BOOKLET_TABLE_SCALE * 0.5,
+);
+const TABLE_SCREEN_RIGHT_VEC = new THREE.Vector3(1, 0, 0).applyQuaternion(
+  BOOK_YAW_QUAT,
+);
+
+/**
+ * Slides the scaled-down passport booklet onto the table using Cannon.js when
+ * `active` becomes true (at the end of the story video), settles and opens it
+ * slightly, and scales it out as the camera pulls back overhead.
+ */
+export const useBookletThrowPhysics = ({
+  groupRef,
+  active = false,
+  applyOpennessRef = null,
+  onRightEdgeChange = null,
+}) => {
+  const { invalidate } = useThree();
+  const tempBodyQuatRef = useRef(new THREE.Quaternion());
+  const onRightEdgeChangeRef = useRef(onRightEdgeChange);
+
+  useEffect(() => {
+    onRightEdgeChangeRef.current = onRightEdgeChange;
+  }, [onRightEdgeChange]);
+
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    if (!group) return undefined;
+
+    if (!active) {
+      group.visible = false;
+      group.scale.setScalar(BOOKLET_TABLE_SCALE);
+      applyOpennessRef?.current?.(0);
+      onRightEdgeChangeRef.current?.(Infinity);
+      return undefined;
+    }
+
+    const restY =
+      TABLE_TOP_Y + (PAGE_DEPTH * 0.15 + 0.0003) * BOOKLET_TABLE_SCALE;
+    const world = new CANNON.World({
+      gravity: new CANNON.Vec3(0, -9.82, 0),
+    });
+    const tableMat = new CANNON.Material("bookletTable");
+    const bookletMat = new CANNON.Material("booklet");
+    world.addContactMaterial(
+      new CANNON.ContactMaterial(tableMat, bookletMat, {
+        friction: 0,
+        restitution: 0,
+      }),
+    );
+
+    const tableBody = new CANNON.Body({ mass: 0, material: tableMat });
+    tableBody.addShape(new CANNON.Plane());
+    tableBody.position.set(0, TABLE_TOP_Y, 0);
+    tableBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    world.addBody(tableBody);
+
+    const body = new CANNON.Body({
+      mass: 0.45,
+      material: bookletMat,
+      shape: new CANNON.Box(BOOKLET_HALF_EXTENTS),
+      linearDamping: 0.78,
+      angularDamping: 0.78,
+    });
+    body.angularFactor.set(0, 1, 0);
+    body.updateMassProperties();
+    const initQuat = new THREE.Quaternion()
+      .setFromEuler(new THREE.Euler(0, -0.14, 0, "XYZ"))
+      .multiply(BOOK_YAW_QUAT);
+    body.position.set(BOOK_POSITION[0] + 0.6, restY, BOOK_POSITION[2] - 0.45);
+    body.quaternion.set(initQuat.x, initQuat.y, initQuat.z, initQuat.w);
+    body.velocity.set(-1.12, 0, 0.84);
+    body.angularVelocity.set(0, 0.34, 0);
+    world.addBody(body);
+
+    group.visible = false;
+    group.scale.setScalar(BOOKLET_TABLE_SCALE);
+    group.position.set(body.position.x, restY, body.position.z);
+    group.quaternion
+      .copy(initQuat)
+      .multiply(BOOK_YAW_INV_QUAT)
+      .multiply(BOOK_BASE_QUAT);
+    applyOpennessRef?.current?.(0);
+
+    const BOOKLET_SLIDE_DELAY = 0.95;
+    let isDisposed = false;
+    let totalElapsed = 0;
+    let startedSlide = false;
+    let opened = false;
+    let settled = false;
+    const openProxy = { t: 0 };
+    let openTween = null;
+
+    const stepThrow = (_time, deltaMs) => {
+      if (isDisposed || settled || !groupRef.current) return;
+      const dt = Math.min((deltaMs || 16.67) / 1000, 0.05);
+      totalElapsed += dt;
+
+      if (totalElapsed < BOOKLET_SLIDE_DELAY) return;
+
+      if (!startedSlide) {
+        startedSlide = true;
+        groupRef.current.visible = true;
+      }
+
+      const slideTime = totalElapsed - BOOKLET_SLIDE_DELAY;
+      world.step(1 / 60, dt, 3);
+
+      if (!opened && slideTime >= 0.1) {
+        opened = true;
+        openTween = gsap.to(openProxy, {
+          t: 0.032,
+          duration: 2.2,
+          ease: "power2.out",
+          onUpdate: () => {
+            if (isDisposed) return;
+            applyOpennessRef?.current?.(openProxy.t);
+            invalidate();
+          },
+        });
+      }
+
+      const bq = body.quaternion;
+      const bodyQuat = tempBodyQuatRef.current.set(bq.x, bq.y, bq.z, bq.w);
+      groupRef.current.position.set(body.position.x, restY, body.position.z);
+      groupRef.current.quaternion
+        .copy(bodyQuat)
+        .multiply(BOOK_YAW_INV_QUAT)
+        .multiply(BOOK_BASE_QUAT);
+      if (onRightEdgeChangeRef.current) {
+        const relX = body.position.x - TABLE_CENTER_XZ[0];
+        const relZ = body.position.z - TABLE_CENTER_XZ[1];
+        const centerR =
+          relX * TABLE_SCREEN_RIGHT_VEC.x + relZ * TABLE_SCREEN_RIGHT_VEC.z;
+        onRightEdgeChangeRef.current(
+          centerR + PAGE_WIDTH * BOOKLET_TABLE_SCALE * 0.5,
+        );
+      }
+      invalidate();
+
+      if (slideTime >= 3.4) {
+        settled = true;
+      }
+    };
+    gsap.ticker.add(stepThrow);
+
+    return () => {
+      isDisposed = true;
+      gsap.ticker.remove(stepThrow);
+      openTween?.kill();
+      onRightEdgeChangeRef.current?.(Infinity);
+      group.visible = false;
+      group.scale.setScalar(BOOKLET_TABLE_SCALE);
+    };
+  }, [active, applyOpennessRef, groupRef, invalidate]);
 };

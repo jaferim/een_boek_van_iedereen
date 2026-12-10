@@ -172,25 +172,22 @@ const VoteChoiceFeedback = ({
       tl.call(() => onPrepareRight(feedback.id), null, "+=3.6");
 
       tl.to(iconRef.current, {
-        y: -950,
-        scale: 0.25,
+        y: 0,
+        scale: 0,
+        opacity: 0,
         rotation: 18,
-        duration: 0.85,
-        ease: "power3.in",
+        duration: 1,
+        ease: "power4.in",
       });
 
-      tl.set(
-        bgRef.current,
-        { clipPath: "circle(135% at 50% 0%)" },
-        "<0.15",
-      );
+      tl.set(bgRef.current, { clipPath: "circle(80% at 50% 50%)" }, "<0.05");
 
       tl.to(
         bgRef.current,
         {
-          clipPath: "circle(0% at 50% 0%)",
-          duration: 0.95,
-          ease: "power3.in",
+          clipPath: "circle(0% at 50% 50%)",
+          duration: 1,
+          ease: "power4.in",
         },
         "<",
       );
@@ -285,7 +282,7 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
           <h1 className="book-annotation capitalize">{storyTitle}</h1>
           <LineDivider strokeColor={"stroke-gray"} />
         </header>
-        <article className="h-3/4 flex flex-col gap-6">
+        <article className="w-full min-w-0 h-3/4 flex flex-col gap-6">
           {storyData.map(({ type, shape, chosenIconSize, options }, index) => (
             <PageRow
               key={type}
@@ -298,7 +295,7 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
           ))}
         </article>
         <footer className="annotation-wrapper">
-          <h2 className="book-annotation">Het Boek van iedereen</h2>
+          <h2 className="book-annotation">Een Boek voor iedereen</h2>
           <LineDivider strokeColor={"stroke-gray"} />
           <h2 className="book-annotation">128</h2>
         </footer>
@@ -317,49 +314,49 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
     >
       {hasRightRow &&
         VOTE_COLUMNS.map(
-        ({ key, strokeClass, bgClass, textClass, borderClass, label }) => {
-          const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
-          const heightPercent =
-            MIN_VISIBLE_BAR_PERCENT +
-            (voteShare / 100) * (100 - MIN_VISIBLE_BAR_PERCENT);
-          const activeOption =
-            hasRightRow && storyData[rightRowIndex]?.options
-              ? storyData[rightRowIndex].options[columnOptionIndices[key]]
-              : null;
-          const ColumnIcon = activeOption?.progressIcon;
-          const iconLabel = activeOption?.label;
-          // console.log(activeOption);
+          ({ key, strokeClass, bgClass, textClass, borderClass, label }) => {
+            const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
+            const heightPercent =
+              MIN_VISIBLE_BAR_PERCENT +
+              (voteShare / 100) * (100 - MIN_VISIBLE_BAR_PERCENT);
+            const activeOption =
+              hasRightRow && storyData[rightRowIndex]?.options
+                ? storyData[rightRowIndex].options[columnOptionIndices[key]]
+                : null;
+            const ColumnIcon = activeOption?.progressIcon;
+            const iconLabel = activeOption?.label;
+            // console.log(activeOption);
 
-          return (
-            <div
-              key={key}
-              aria-label={label}
-              className={`vote-column ${strokeClass} p-2`}
-            >
-              <div className="z-2 relative w-full flex flex-col items-center">
-                {ColumnIcon && <ColumnIcon />}
-                {iconLabel && (
-                  <div className="flex w-4/5 items-center justify-center">
-                    <p
-                      className={`text-xs w-full text-center rounded-xl font-black uppercase px-3 py-2 border-5 -mt-2 ${textClass} bg-bg ${borderClass}`}
-                    >
-                      {iconLabel}
-                    </p>
+            return (
+              <div
+                key={key}
+                aria-label={label}
+                className={`vote-column ${strokeClass} p-2`}
+              >
+                <div className="z-2 relative w-full flex flex-col items-center">
+                  {ColumnIcon && <ColumnIcon />}
+                  {iconLabel && (
+                    <div className="flex w-4/5 items-center justify-center">
+                      <p
+                        className={`text-xs w-full text-center rounded-xl font-black uppercase px-3 py-2 border-5 -mt-2 ${textClass} bg-bg ${borderClass}`}
+                      >
+                        {iconLabel}
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <div className="vote-progress-track">
+                  <div
+                    className={`vote-progress ${progressShapeClass}`}
+                    style={{ height: `${heightPercent}%` }}
+                  >
+                    <div className={`vote-progress-body ${bgClass}`} />
                   </div>
-                )}
-              </div>
-              <div className="vote-progress-track">
-                <div
-                  className={`vote-progress ${progressShapeClass}`}
-                  style={{ height: `${heightPercent}%` }}
-                >
-                  <div className={`vote-progress-body ${bgClass}`} />
                 </div>
               </div>
-            </div>
-          );
-        },
-      )}
+            );
+          },
+        )}
       {voteFeedback && (
         <VoteChoiceFeedback
           key={voteFeedback.id}
@@ -440,6 +437,7 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
     return (
       <ActiveSlot
         text={text}
+        type={type}
         shape={shape}
         defaultColor={color}
         animateIn={index > 0}
@@ -467,17 +465,19 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
       : "";
 
   return (
-    <div className="flex flex-col gap-y-6">
+    <div className="flex flex-col gap-y-6 w-full min-w-0">
       <div
         aria-hidden={isIncomplete || undefined}
         className={`flex gap-3 items-center flex-wrap ${isIncomplete ? "invisible" : ""}`}
       >
-        <p
-          className={`filled-row-p shrink-0 transition-colors duration-700 ease-in-out ${textColorClass}`}
-        >
-          {text}
-        </p>
-        <div ref={slotRef} className="shrink-0">
+        {text && (
+          <p
+            className={`filled-row-p shrink-0 transition-colors duration-700 ease-in-out ${textColorClass}`}
+          >
+            {text}
+          </p>
+        )}
+        <div ref={slotRef} className="min-w-0 max-w-full">
           <Slot
             icon={
               Icon && (
@@ -502,13 +502,13 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
 
 const Slot = ({ icon, slotText, iconSize, type, textColorClass = "" }) => {
   return (
-    <div className="flex gap-2 items-center shrink-0">
+    <div className="flex gap-2 items-center min-w-0 max-w-full">
       <div
-        className={`${iconSize} aspect-square ${type === "ending" ? "flex items-center" : ""} relative z-1 filled-row-icon`}
+        className={`${iconSize} aspect-square shrink-0 ${type === "ending" ? "flex items-center" : ""} relative z-1 filled-row-icon`}
       >
         {icon}
       </div>
-      <div className="slot-border inline-block -ml-12 pl-6.5 relative z-0">
+      <div className="slot-border inline-block -ml-12 pl-6.5 relative z-0 min-w-0 max-w-full">
         <p
           className={`filled-row-p transition-colors duration-700 ease-in-out ${textColorClass}`}
         >
@@ -526,6 +526,7 @@ const renderSvgShape = (
 
 const ActiveSlot = ({
   text,
+  type,
   shape = "square",
   defaultColor = "var(--color-red)",
   animateIn = false,
@@ -545,22 +546,24 @@ const ActiveSlot = ({
 
   useGSAP(
     () => {
-      if (!animateIn || !textRef.current || !timerRef.current || !bannerRef.current) {
+      if (!animateIn || !timerRef.current || !bannerRef.current) {
         return;
       }
       const tl = gsap.timeline();
-      tl.fromTo(
-        textRef.current,
-        { scale: 0, opacity: 0, transformOrigin: "left center" },
-        {
-          scale: 1,
-          opacity: 1,
-          duration: 0.9,
-          ease: "elastic.out(1, 0.72)",
-          transformOrigin: "left center",
-        },
-        0,
-      );
+      if (textRef.current) {
+        tl.fromTo(
+          textRef.current,
+          { scale: 0, opacity: 0, transformOrigin: "left center" },
+          {
+            scale: 1,
+            opacity: 1,
+            duration: 0.9,
+            ease: "elastic.out(1, 0.72)",
+            transformOrigin: "left center",
+          },
+          0,
+        );
+      }
       tl.fromTo(
         timerRef.current,
         { scale: 0, opacity: 0, transformOrigin: "left center" },
@@ -601,9 +604,11 @@ const ActiveSlot = ({
           </clipPath>
         </defs>
       </svg>
-      <p ref={textRef} className="active-row-p">
-        {text}...
-      </p>
+      {type !== "where" && text && (
+        <p ref={textRef} className="active-row-p">
+          {text}...
+        </p>
+      )}
       <div className="flex items-center">
         <div
           ref={timerRef}

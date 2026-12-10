@@ -99,6 +99,14 @@ export const createSharedPageGeometry = (depth = PAGE_DEPTH) => {
   addMiteredOutlineNormals(geo);
 
   const pos = geo.attributes.position;
+  const outlineNormal = geo.attributes.outlineNormal;
+  if (outlineNormal) {
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getX(i) < 1e-4) {
+        outlineNormal.setX(i, 0);
+      }
+    }
+  }
   const skinIndices = [];
   const skinWeights = [];
 
@@ -320,16 +328,8 @@ export const markTextureNeedsUpdate = (texture) => {
 export const updateRugWidth = (animEntries, rugWidth) => {
   const rugEntry = animEntries?.find((e) => e.objectName === "Rug");
   if (!rugEntry || !Number.isFinite(rugWidth)) return;
-  const prevBaseX = rugEntry.baseScale.x || 1;
-  const progress = rugEntry.mesh.visible ? rugEntry.mesh.scale.x / prevBaseX : 0;
   rugEntry.baseScale.set(rugWidth, 1, rugWidth);
-  if (rugEntry.mesh.visible) {
-    rugEntry.mesh.scale.set(
-      rugWidth * progress,
-      progress,
-      rugWidth * progress,
-    );
-  }
+  rugEntry.mesh.scale.set(rugWidth, 1, rugWidth);
 };
 
 /**
@@ -354,79 +354,82 @@ export const precompileSceneShaders = (
   });
 };
 
-export const createSceneIntroTimeline = (
-  animEntries,
-  floorPencilUniforms,
-  started = true,
-  onFloorPencilUpdate = null,
-) => {
+export const createSceneIntroTimeline = (animEntries, started = true) => {
+  const fadeMaterials = [];
+  const seenMats = new Set();
   for (const entry of animEntries) {
     entry.mesh.visible = false;
-    entry.mesh.scale.set(0, 0, 0);
+    entry.mesh.scale.copy(entry.baseScale);
+    entry.mesh.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat || seenMats.has(mat)) continue;
+        seenMats.add(mat);
+        fadeMaterials.push({
+          mat,
+          baseOpacity: mat.opacity ?? 1,
+          baseTransparent: Boolean(mat.transparent),
+          baseDepthWrite: mat.depthWrite !== false,
+        });
+      }
+    });
   }
 
-  if (floorPencilUniforms?.uDrawProgress) {
-    floorPencilUniforms.uDrawProgress.value = 0;
-  }
+  const applyFade = (opacity) => {
+    const visible = opacity > 0.001;
+    const isOpaqueDone = opacity >= 0.999;
+    for (const entry of animEntries) {
+      entry.mesh.visible = visible;
+    }
+    for (const item of fadeMaterials) {
+      if (isOpaqueDone) {
+        item.mat.opacity = item.baseOpacity;
+        item.mat.transparent = item.baseTransparent;
+        item.mat.depthWrite = item.baseDepthWrite;
+      } else {
+        item.mat.transparent = true;
+        item.mat.opacity = item.baseOpacity * opacity;
+        item.mat.depthWrite = item.baseDepthWrite;
+      }
+    }
+  };
+
+  applyFade(0);
 
   if (!started) {
     return {
       reverse: ({ onReverseComplete } = {}) => {
         onReverseComplete?.();
       },
-      cleanup: () => {},
+      cleanup: () => {
+        applyFade(1);
+      },
     };
   }
 
   const sceneTl = gsap.timeline();
-  const pencilTl = gsap.timeline();
   let reverseDelayCall = null;
-  let pencilReverseDelayCall = null;
-
-  if (floorPencilUniforms?.uDrawProgress) {
-    pencilTl.to(
-      floorPencilUniforms.uDrawProgress,
-      {
-        value: 1,
-        duration: 17,
-        ease: "power3.out",
-        onUpdate: () => {
-          onFloorPencilUpdate?.();
-        },
-      },
-      0,
-    );
-  }
 
   if (animEntries.length > 0) {
-    const sceneScaleProxy = { s: 0 };
+    const sceneFadeProxy = { opacity: 0 };
     sceneTl.to(
-      sceneScaleProxy,
+      sceneFadeProxy,
       {
-        s: 1,
-        duration: 1.0,
-        ease: "back.out(1.25)",
+        opacity: 1,
+        duration: 1.4,
+        ease: "power2.out",
         onStart: () => {
-          for (const entry of animEntries) {
-            entry.mesh.visible = true;
-          }
+          applyFade(Math.max(0.002, sceneFadeProxy.opacity));
         },
         onUpdate: () => {
-          const factor = Math.max(0, sceneScaleProxy.s);
-          for (const entry of animEntries) {
-            entry.mesh.scale.copy(entry.baseScale).multiplyScalar(factor);
-          }
+          applyFade(THREE.MathUtils.clamp(sceneFadeProxy.opacity, 0, 1));
         },
         onComplete: () => {
-          for (const entry of animEntries) {
-            entry.mesh.scale.copy(entry.baseScale);
-          }
+          applyFade(1);
         },
         onReverseComplete: () => {
-          for (const entry of animEntries) {
-            entry.mesh.visible = false;
-            entry.mesh.scale.set(0, 0, 0);
-          }
+          applyFade(0);
         },
       },
       2.0,
@@ -435,13 +438,6 @@ export const createSceneIntroTimeline = (
 
   const reverse = ({ delaySceneSeconds = 3.9, onReverseComplete } = {}) => {
     reverseDelayCall?.kill();
-    pencilReverseDelayCall?.kill();
-    pencilReverseDelayCall = gsap.delayedCall(2.2, () => {
-      pencilReverseDelayCall = null;
-      if (pencilTl.duration() > 0 && pencilTl.progress() > 0) {
-        pencilTl.timeScale(4.0).reverse();
-      }
-    });
     reverseDelayCall = gsap.delayedCall(delaySceneSeconds, () => {
       reverseDelayCall = null;
       if (sceneTl.duration() <= 0) {
@@ -458,13 +454,8 @@ export const createSceneIntroTimeline = (
   const cleanup = () => {
     reverseDelayCall?.kill();
     reverseDelayCall = null;
-    pencilReverseDelayCall?.kill();
-    pencilReverseDelayCall = null;
     sceneTl.kill();
-    pencilTl.kill();
-    if (floorPencilUniforms?.uDrawProgress) {
-      floorPencilUniforms.uDrawProgress.value = 1;
-    }
+    applyFade(1);
     for (const entry of animEntries) {
       entry.mesh.visible = true;
       entry.mesh.scale.copy(entry.baseScale);
@@ -472,4 +463,24 @@ export const createSceneIntroTimeline = (
   };
 
   return { reverse, cleanup };
+};
+
+/**
+ * Desaturates and brightens a concrete color map so it reads as a light,
+ * neutral off-white surface without a yellow cast.
+ */
+export const applyLightNeutralMap = (material) => {
+  if (!material) return material;
+  material.customProgramCacheKey = () => "light-neutral-concrete-v3";
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+      float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+      float lifted = pow(max(luma, 0.001), 0.42);
+      float contrasted = clamp((lifted - 0.68) * 3.4 + 0.80, 0.42, 1.0);
+      diffuseColor.rgb = vec3(contrasted);`,
+    );
+  };
+  return material;
 };

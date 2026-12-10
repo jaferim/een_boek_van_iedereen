@@ -13,9 +13,10 @@ export const COVER_TOTAL_WIDTH =
   PAGE_WIDTH * 2 + SPINE_WIDTH + COVER_OVERHANG * 2;
 
 export const PAPER_TEXTURE_PATHS = {
-  map: "/textures/Paper001_1K-JPG/Paper001_1K_Color.jpg",
-  normalMap: "/textures/Paper001_1K-JPG/Paper001_1K_NormalGL.jpg",
-  roughnessMap: "/textures/Paper001_1K-JPG/Paper001_1K_Roughness.jpg",
+  map: "/textures/concrete_wall_01_1k/concrete_wall_01_color_1k.png",
+  normalMap: "/textures/concrete_wall_01_1k/concrete_wall_01_normal_gl_1k.png",
+  roughnessMap:
+    "/textures/concrete_wall_01_1k/concrete_wall_01_roughness_1k.png",
 };
 
 // Leather026_1K-JPG_Color.jpg is near-black, so we omit `map` and tint with a light cover color
@@ -27,21 +28,22 @@ export const COVER_TEXTURE_PATHS = {
 
 export const PAGE_COLOR = "#FAF6F0";
 export const COVER_COLOR = PAGE_COLOR;
-export const OUTLINE_COLOR = "#1d1d1d";
+export const OUTLINE_COLOR = "#faf6f0";
 export const PAPER_SHEET_COLOR = PAGE_COLOR;
 export const DEFAULT_PENCIL_COLOR = "#BF4394";
 
 // Default base colors for materials in public/book_scene_advanced.glb (excluding the book)
 export const SCENE_BASE_COLORS = {
-  "Material-Purple": "#9c6088",
+  "Material-Purple": "#a655c3",
   "Material-Green": "#336e51",
   "Material-Blue": "#426ba1",
-  "Material-Yellow": "#847038",
-  "Material-Red": "#92464b",
+  "Material-Yellow": "#e96770",
+  "Material-Red": "#e2aa32",
   Rug: "#c286af",
 };
 
 export const BOOK_TABLE_SCALE = 0.25;
+export const BOOKLET_TABLE_SCALE = BOOK_TABLE_SCALE * 0.78;
 export const TABLE_CENTER_XZ = [-0.015, -0.21];
 export const TABLE_TOP_Y = 0.4302;
 export const FLOOR_PENCIL_CENTER_XZ = new THREE.Vector2(
@@ -56,20 +58,19 @@ export const BOOK_POSITION = [
   TABLE_CENTER_XZ[1],
 ];
 export const BOOK_ROTATION_Z = 0.72;
-export const CAMERA_OVERHEAD_HEIGHT = 5.4;
-export const CAMERA_OVERHEAD_TILT = 0.03;
+export const CAMERA_OVERHEAD_HEIGHT = 3.25;
 export const CAMERA_TARGET = [
   TABLE_CENTER_XZ[0],
   TABLE_TOP_Y,
   TABLE_CENTER_XZ[1],
 ];
 export const DEFAULT_CAMERA_POSITION = [
-  TABLE_CENTER_XZ[0] + Math.sin(BOOK_ROTATION_Z) * CAMERA_OVERHEAD_TILT,
+  4.15,
   TABLE_TOP_Y + CAMERA_OVERHEAD_HEIGHT,
-  TABLE_CENTER_XZ[1] + Math.cos(BOOK_ROTATION_Z) * CAMERA_OVERHEAD_TILT,
+  1.45,
 ];
-export const CAMERA_CLOSE_HEIGHT = 0.31;
-export const CAMERA_CLOSE_TILT = 0.05;
+export const CAMERA_CLOSE_HEIGHT = 0.32;
+export const CAMERA_CLOSE_TILT = 0.0001;
 export const CAMERA_CLOSE_VECTOR = new THREE.Vector3(
   TABLE_CENTER_XZ[0] + Math.sin(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,
   TABLE_TOP_Y + CAMERA_CLOSE_HEIGHT,
