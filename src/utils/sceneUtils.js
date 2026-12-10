@@ -1,4 +1,3 @@
-import gsap from "gsap";
 import * as THREE from "three";
 import { updateSketchOutlineMaterial } from "../shaders/sceneShaders";
 import {
@@ -216,6 +215,11 @@ export const syncRendererShadows = (
   }
 };
 
+export const refreshShadowMap = (gl) => {
+  if (!gl?.shadowMap) return;
+  gl.shadowMap.needsUpdate = true;
+};
+
 /**
  * Builds a V-folded 2-page spread geometry sitting flush above both open
  * spread pages (left page + crease bridge + right page) so full-spread
@@ -354,115 +358,23 @@ export const precompileSceneShaders = (
   });
 };
 
-export const createSceneIntroTimeline = (animEntries, started = true) => {
-  const fadeMaterials = [];
-  const seenMats = new Set();
+export const createSceneIntroTimeline = (animEntries) => {
   for (const entry of animEntries) {
-    entry.mesh.visible = false;
+    entry.mesh.visible = true;
     entry.mesh.scale.copy(entry.baseScale);
-    entry.mesh.traverse((obj) => {
-      if (!obj.isMesh || !obj.material) return;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const mat of mats) {
-        if (!mat || seenMats.has(mat)) continue;
-        seenMats.add(mat);
-        fadeMaterials.push({
-          mat,
-          baseOpacity: mat.opacity ?? 1,
-          baseTransparent: Boolean(mat.transparent),
-          baseDepthWrite: mat.depthWrite !== false,
-        });
-      }
-    });
   }
 
-  const applyFade = (opacity) => {
-    const visible = opacity > 0.001;
-    const isOpaqueDone = opacity >= 0.999;
-    for (const entry of animEntries) {
-      entry.mesh.visible = visible;
-    }
-    for (const item of fadeMaterials) {
-      if (isOpaqueDone) {
-        item.mat.opacity = item.baseOpacity;
-        item.mat.transparent = item.baseTransparent;
-        item.mat.depthWrite = item.baseDepthWrite;
-      } else {
-        item.mat.transparent = true;
-        item.mat.opacity = item.baseOpacity * opacity;
-        item.mat.depthWrite = item.baseDepthWrite;
+  return {
+    reverse: ({ onReverseComplete } = {}) => {
+      onReverseComplete?.();
+    },
+    cleanup: () => {
+      for (const entry of animEntries) {
+        entry.mesh.visible = true;
+        entry.mesh.scale.copy(entry.baseScale);
       }
-    }
+    },
   };
-
-  applyFade(0);
-
-  if (!started) {
-    return {
-      reverse: ({ onReverseComplete } = {}) => {
-        onReverseComplete?.();
-      },
-      cleanup: () => {
-        applyFade(1);
-      },
-    };
-  }
-
-  const sceneTl = gsap.timeline();
-  let reverseDelayCall = null;
-
-  if (animEntries.length > 0) {
-    const sceneFadeProxy = { opacity: 0 };
-    sceneTl.to(
-      sceneFadeProxy,
-      {
-        opacity: 1,
-        duration: 1.4,
-        ease: "power2.out",
-        onStart: () => {
-          applyFade(Math.max(0.002, sceneFadeProxy.opacity));
-        },
-        onUpdate: () => {
-          applyFade(THREE.MathUtils.clamp(sceneFadeProxy.opacity, 0, 1));
-        },
-        onComplete: () => {
-          applyFade(1);
-        },
-        onReverseComplete: () => {
-          applyFade(0);
-        },
-      },
-      2.0,
-    );
-  }
-
-  const reverse = ({ delaySceneSeconds = 3.9, onReverseComplete } = {}) => {
-    reverseDelayCall?.kill();
-    reverseDelayCall = gsap.delayedCall(delaySceneSeconds, () => {
-      reverseDelayCall = null;
-      if (sceneTl.duration() <= 0) {
-        onReverseComplete?.();
-        return;
-      }
-      sceneTl.eventCallback("onReverseComplete", () => {
-        onReverseComplete?.();
-      });
-      sceneTl.progress(1, true).timeScale(1.6).reverse();
-    });
-  };
-
-  const cleanup = () => {
-    reverseDelayCall?.kill();
-    reverseDelayCall = null;
-    sceneTl.kill();
-    applyFade(1);
-    for (const entry of animEntries) {
-      entry.mesh.visible = true;
-      entry.mesh.scale.copy(entry.baseScale);
-    }
-  };
-
-  return { reverse, cleanup };
 };
 
 /**

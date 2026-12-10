@@ -25,12 +25,12 @@ export const COVER_TEXTURE_PATHS = {
   normalMap: "/textures/Leather026_1K-JPG/Leather026_1K-JPG_NormalGL.jpg",
   roughnessMap: "/textures/Leather026_1K-JPG/Leather026_1K-JPG_Roughness.jpg",
 };
+export const BOOK_FRONT_TEXTURE_PATH = "/book/front.png";
 
 export const PAGE_COLOR = "#FAF6F0";
 export const COVER_COLOR = PAGE_COLOR;
 export const OUTLINE_COLOR = "#faf6f0";
 export const PAPER_SHEET_COLOR = PAGE_COLOR;
-export const DEFAULT_PENCIL_COLOR = "#BF4394";
 
 // Default base colors for materials in public/book_scene_advanced.glb (excluding the book)
 export const SCENE_BASE_COLORS = {
@@ -58,17 +58,14 @@ export const BOOK_POSITION = [
   TABLE_CENTER_XZ[1],
 ];
 export const BOOK_ROTATION_Z = 0.72;
-export const CAMERA_OVERHEAD_HEIGHT = 3.25;
+export const CAMERA_OVERHEAD_HEIGHT = 2.75 - TABLE_TOP_Y;
 export const CAMERA_TARGET = [
   TABLE_CENTER_XZ[0],
   TABLE_TOP_Y,
   TABLE_CENTER_XZ[1],
 ];
-export const DEFAULT_CAMERA_POSITION = [
-  4.15,
-  TABLE_TOP_Y + CAMERA_OVERHEAD_HEIGHT,
-  1.45,
-];
+export const CAMERA_OVERHEAD_TARGET = [0.1549, -0.4236, 0.3285];
+export const DEFAULT_CAMERA_POSITION = [2.6443, 2.75, 2.0301];
 export const CAMERA_CLOSE_HEIGHT = 0.32;
 export const CAMERA_CLOSE_TILT = 0.0001;
 export const CAMERA_CLOSE_VECTOR = new THREE.Vector3(
@@ -80,6 +77,9 @@ export const CAMERA_OVERHEAD_VECTOR = new THREE.Vector3(
   ...DEFAULT_CAMERA_POSITION,
 );
 export const CAMERA_TARGET_VECTOR = new THREE.Vector3(...CAMERA_TARGET);
+export const CAMERA_OVERHEAD_TARGET_VECTOR = new THREE.Vector3(
+  ...CAMERA_OVERHEAD_TARGET,
+);
 
 export const DEFAULT_WORLD_SCALE = new THREE.Vector3(1, 1, 1);
 export const PAGE_BONE1_POS = 0.25 * PAGE_WIDTH;
@@ -87,6 +87,10 @@ export const PAGE_BONE2_POS = 0.65 * PAGE_WIDTH;
 export const MAX_TEXTURE_ANISOTROPY = 4;
 export const BEGINNING_SCENE_LINGER = 4;
 export const SVG_HTML_DISTANCE = 0.6;
+export const REVERSE_ZOOM_DELAY = 12.5;
+export const CAMERA_REVERSE_DURATION = 3.8;
+export const BOOKLET_FADE_DELAY = REVERSE_ZOOM_DELAY + CAMERA_REVERSE_DURATION;
+export const BOOKLET_FADE_DURATION = 1.0;
 
 export const DEFAULT_ENDING_VIDEO = "/mp4/blue_knight.mp4";
 export const CHARACTER_ENDING_VIDEOS = {

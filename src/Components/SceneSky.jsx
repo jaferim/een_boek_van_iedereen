@@ -1,6 +1,4 @@
-import { useGSAP } from "@gsap/react";
 import { useThree } from "@react-three/fiber";
-import gsap from "gsap";
 import { memo, useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
@@ -14,8 +12,6 @@ import { noopRaycast } from "../utils/sceneUtils";
  */
 export const SceneSky = memo(
   ({
-    started = false,
-    replayKey = 0,
     turbidity = 2.2,
     rayleigh = 1.35,
     mieCoefficient = 0.004,
@@ -104,41 +100,12 @@ export const SceneSky = memo(
       };
     }, [sky]);
 
-    useGSAP(
-      () => {
-        const applyOpacity = (op) => {
-          opacityUniform.value = op;
-          sky.visible = op > 0.001;
-          sky.material.transparent = op < 0.999;
-          invalidate();
-        };
-
-        if (!started) {
-          applyOpacity(0);
-          return undefined;
-        }
-
-        applyOpacity(0);
-        const fadeProxy = { opacity: 0 };
-        const tween = gsap.to(fadeProxy, {
-          opacity: 1,
-          delay: 1.2,
-          duration: 1.8,
-          ease: "power2.inOut",
-          onStart: () => applyOpacity(0.002),
-          onUpdate: () => applyOpacity(fadeProxy.opacity),
-          onComplete: () => applyOpacity(1),
-        });
-
-        return () => {
-          tween.kill();
-        };
-      },
-      {
-        dependencies: [started, replayKey, sky, opacityUniform, invalidate],
-        revertOnUpdate: true,
-      },
-    );
+    useEffect(() => {
+      opacityUniform.value = 1;
+      sky.visible = true;
+      sky.material.transparent = false;
+      invalidate();
+    }, [sky, opacityUniform, invalidate]);
 
     return <primitive object={sky} />;
   },

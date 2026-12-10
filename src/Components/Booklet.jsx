@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTexture } from "@react-three/drei";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useBookletThrowPhysics } from "../physics/bookPhysics";
 import {
@@ -276,6 +276,7 @@ export const ThrownBooklet = ({
   sketchWobble = 1.5,
   outlineColor = OUTLINE_COLOR,
   onRightEdgeChange = null,
+  registerJumpTrigger = null,
 }) => {
   const groupRef = useRef(null);
   const applyOpennessRef = useRef(null);
@@ -289,6 +290,7 @@ export const ThrownBooklet = ({
     active,
     applyOpennessRef,
     onRightEdgeChange,
+    registerJumpTrigger,
   });
 
   return (

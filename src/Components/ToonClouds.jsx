@@ -1,4 +1,3 @@
-import { useGSAP } from "@gsap/react";
 import { useThree } from "@react-three/fiber";
 import gsap from "gsap";
 import { memo, useEffect, useMemo, useRef } from "react";
@@ -143,8 +142,6 @@ const buildUnitedCloudsGeometry = () => {
  */
 export const ToonClouds = memo(
   ({
-    started = false,
-    replayKey = 0,
     isAnimComplete = false,
     reversing = false,
     isOrbitActive = false,
@@ -155,6 +152,20 @@ export const ToonClouds = memo(
   }) => {
     const { invalidate } = useThree();
     const rootRef = useRef(null);
+    const elapsedRef = useRef(0);
+    const floatModeRef = useRef({
+      isAnimComplete,
+      reversing,
+      isOrbitActive,
+    });
+
+    useEffect(() => {
+      floatModeRef.current = {
+        isAnimComplete,
+        reversing,
+        isOrbitActive,
+      };
+    }, [isAnimComplete, reversing, isOrbitActive]);
 
     const { geometry, cloudMaterial, outlineMaterial } = useMemo(() => {
       const geo = buildUnitedCloudsGeometry();
@@ -192,71 +203,31 @@ export const ToonClouds = memo(
       };
     }, [geometry, cloudMaterial, outlineMaterial]);
 
-    // Fade in together with the floating scene island
-    useGSAP(
-      () => {
-        const root = rootRef.current;
-        if (!root) return undefined;
-
-        const applyOpacity = (op) => {
-          const visible = op > 0.001;
-          const opaqueDone = op >= 0.999;
-          root.visible = visible;
-          for (const mat of [cloudMaterial, outlineMaterial]) {
-            if (opaqueDone) {
-              mat.opacity = 1;
-              mat.transparent = false;
-              mat.depthWrite = true;
-            } else {
-              mat.transparent = true;
-              mat.opacity = op;
-              mat.depthWrite = true;
-            }
-          }
-          invalidate();
-        };
-
-        if (!started) {
-          applyOpacity(0);
-          return undefined;
-        }
-
-        applyOpacity(0);
-        const fadeProxy = { opacity: 0 };
-        const tween = gsap.to(fadeProxy, {
-          opacity: 1,
-          delay: 1.85,
-          duration: 1.5,
-          ease: "power2.out",
-          onStart: () => applyOpacity(0.002),
-          onUpdate: () => applyOpacity(fadeProxy.opacity),
-          onComplete: () => applyOpacity(1),
-        });
-
-        return () => {
-          tween.kill();
-        };
-      },
-      {
-        dependencies: [started, replayKey, cloudMaterial, outlineMaterial, invalidate],
-        revertOnUpdate: true,
-      },
-    );
-
-    // Gentle collective floating bob
     useEffect(() => {
-      if (!started) return undefined;
-      let elapsed = 0;
+      const root = rootRef.current;
+      if (!root) return;
+      root.visible = true;
+      for (const mat of [cloudMaterial, outlineMaterial]) {
+        mat.opacity = 1;
+        mat.transparent = false;
+        mat.depthWrite = true;
+      }
+      invalidate();
+    }, [cloudMaterial, outlineMaterial, invalidate]);
+
+    // Gentle collective floating bob (keep elapsed persistent across state transitions)
+    useEffect(() => {
       let lastInvalidateAt = 0;
 
       const tick = (_time, deltaMs) => {
         const root = rootRef.current;
         if (!root?.visible) return;
         const dt = Math.min((deltaMs || 16.67) / 1000, 0.05);
-        elapsed += dt;
-        root.position.y = Math.sin(elapsed * 0.42) * 0.025;
+        elapsedRef.current += dt;
+        root.position.y = Math.sin(elapsedRef.current * 0.42) * 0.025;
 
-        if (isAnimComplete && !reversing && !isOrbitActive) {
+        const mode = floatModeRef.current;
+        if (mode.isAnimComplete && !mode.reversing && !mode.isOrbitActive) {
           const now = performance.now();
           if (now - lastInvalidateAt < 50) return;
           lastInvalidateAt = now;
@@ -268,10 +239,10 @@ export const ToonClouds = memo(
       return () => {
         gsap.ticker.remove(tick);
       };
-    }, [started, isAnimComplete, reversing, isOrbitActive, invalidate]);
+    }, [invalidate]);
 
     return (
-      <group ref={rootRef} visible={false}>
+      <group ref={rootRef} visible>
         <mesh
           geometry={geometry}
           material={cloudMaterial}

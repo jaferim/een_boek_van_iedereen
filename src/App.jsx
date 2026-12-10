@@ -23,7 +23,7 @@ import { CameraPreviewHud } from "./Components/CameraPreviewHud";
 import { SceneSky } from "./Components/SceneSky";
 import { TableCtaEtching } from "./Components/TableCtaEtching";
 import { ToonClouds } from "./Components/ToonClouds";
-import BeginningScene from "./Components/svgs/BeginningScene";
+import { BeginningText } from "./Components/svgs/BeginningScene";
 import { useCrowdWebcam } from "./hooks/useCrowdWebcam";
 import { useBookDropPhysics } from "./physics/bookPhysics";
 import {
@@ -41,10 +41,13 @@ import useStoryStore from "./store/useStoryStore";
 import storyData from "./utils/data";
 import {
   BEGINNING_SCENE_LINGER,
+  BOOK_FRONT_TEXTURE_PATH,
   BOOK_TABLE_SCALE,
+  CAMERA_OVERHEAD_TARGET,
+  CAMERA_OVERHEAD_TARGET_VECTOR,
   CAMERA_OVERHEAD_VECTOR,
+  CAMERA_REVERSE_DURATION,
   CAMERA_TARGET,
-  CAMERA_TARGET_VECTOR,
   COVER_BEVEL,
   COVER_COLOR,
   COVER_DEPTH,
@@ -53,6 +56,7 @@ import {
   COVER_TOTAL_WIDTH,
   DEFAULT_CAMERA_POSITION,
   HINGE_RADIUS,
+  MAX_TEXTURE_ANISOTROPY,
   OUTLINE_COLOR,
   PAGE_BONE1_POS,
   PAGE_BONE2_POS,
@@ -61,6 +65,7 @@ import {
   PAGE_WIDTH,
   PAPER_SHEET_COLOR,
   PAPER_TEXTURE_PATHS,
+  REVERSE_ZOOM_DELAY,
   SCENE_BASE_COLORS,
   SPINE_WIDTH,
   SVG_HTML_DISTANCE,
@@ -77,6 +82,7 @@ import {
   createSharedPageGeometry,
   noopRaycast,
   precompileSceneShaders,
+  refreshShadowMap,
   syncRendererShadows,
   updateRugWidth,
   updateSceneOutlines,
@@ -178,6 +184,7 @@ const Page = ({
  */
 const BookCover = ({
   textures,
+  frontTexture = null,
   color = COVER_COLOR,
   outlineEnabled = true,
   outlineThickness = 1,
@@ -186,7 +193,8 @@ const BookCover = ({
   registerCoverBones = null,
 }) => {
   const { invalidate } = useThree();
-  const { mesh, outlineMesh, outlineMaterial, skeleton } = useMemo(() => {
+  const { mesh, leatherMaterial, materials, outlineMesh, outlineMaterial, skeleton } =
+    useMemo(() => {
     const halfSpine = SPINE_WIDTH / 2;
     const widthSegments = 48;
     const heightSegments = 3;
@@ -286,6 +294,49 @@ const BookCover = ({
       new THREE.Float32BufferAttribute(skinWeights, 4),
     );
 
+    const uvAttr = geo.attributes.uv;
+    const oldIndex = geo.getIndex();
+    const leatherIndices = [];
+    const frontIndices = [];
+    const frontBoardWidth = Math.max(0.001, halfW - halfSpine);
+
+    if (oldIndex) {
+      const idxArr = oldIndex.array;
+      for (let t = 0; t < idxArr.length; t += 3) {
+        const i0 = idxArr[t];
+        const i1 = idxArr[t + 1];
+        const i2 = idxArr[t + 2];
+        const avgNz =
+          (geoNorm.getZ(i0) + geoNorm.getZ(i1) + geoNorm.getZ(i2)) / 3;
+        const avgX = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
+        if (avgNz < -0.5 && avgX <= -halfSpine && frontTexture) {
+          frontIndices.push(i0, i1, i2);
+          for (const vi of [i0, i1, i2]) {
+            const u = THREE.MathUtils.clamp(
+              (-pos.getX(vi) - halfSpine) / frontBoardWidth,
+              0,
+              1,
+            );
+            const v = THREE.MathUtils.clamp(
+              (pos.getY(vi) + halfH) / coverHeight,
+              0,
+              1,
+            );
+            uvAttr.setXY(vi, u, v);
+          }
+        } else {
+          leatherIndices.push(i0, i1, i2);
+        }
+      }
+      uvAttr.needsUpdate = true;
+      geo.setIndex([...leatherIndices, ...frontIndices]);
+      geo.clearGroups();
+      geo.addGroup(0, leatherIndices.length, 0);
+      if (frontIndices.length > 0) {
+        geo.addGroup(leatherIndices.length, frontIndices.length, 1);
+      }
+    }
+
     const mat = new THREE.MeshStandardMaterial({
       ...textures,
       color: COVER_COLOR,
@@ -293,7 +344,20 @@ const BookCover = ({
       normalScale: new THREE.Vector2(1.4, 1.4),
       wireframe: false,
     });
-    const skinnedMesh = new THREE.SkinnedMesh(geo, mat);
+    const mats = [mat];
+    if (frontIndices.length > 0 && frontTexture) {
+      const frontMat = new THREE.MeshStandardMaterial({
+        map: frontTexture,
+        normalMap: textures.normalMap,
+        roughnessMap: textures.roughnessMap,
+        color: "#ffffff",
+        roughness: 0.75,
+        normalScale: new THREE.Vector2(0.5, 0.5),
+      });
+      mats.push(frontMat);
+    }
+
+    const skinnedMesh = new THREE.SkinnedMesh(geo, mats.length > 1 ? mats : mat);
     skinnedMesh.castShadow = true;
     skinnedMesh.receiveShadow = true;
     skinnedMesh.raycast = noopRaycast;
@@ -310,11 +374,13 @@ const BookCover = ({
 
     return {
       mesh: skinnedMesh,
+      leatherMaterial: mat,
+      materials: mats,
       outlineMesh: outline,
       outlineMaterial: outlineMat,
       skeleton: skel,
     };
-  }, [textures]);
+  }, [textures, frontTexture]);
 
   useEffect(() => {
     registerCoverBones?.(skeleton.bones);
@@ -322,14 +388,16 @@ const BookCover = ({
       registerCoverBones?.(null);
       skeleton.dispose();
       mesh.geometry.dispose();
-      mesh.material.dispose();
+      for (const m of materials) {
+        m.dispose();
+      }
       outlineMaterial.dispose();
     };
-  }, [registerCoverBones, mesh, outlineMaterial, skeleton]);
+  }, [registerCoverBones, mesh, materials, outlineMaterial, skeleton]);
 
   useEffect(() => {
-    mesh.material.color.set(color);
-  }, [mesh, color]);
+    leatherMaterial.color.set(color);
+  }, [leatherMaterial, color]);
 
   useEffect(() => {
     updateSketchOutlineMaterial(outlineMaterial, {
@@ -373,9 +441,21 @@ const Book = ({
   outlineColor = OUTLINE_COLOR,
 }) => {
   // Load and configure paper & leather textures once for the whole book instead of per page
-  const { invalidate } = useThree();
+  const { gl, invalidate } = useThree();
   const paperTextures = useTexture(PAPER_TEXTURE_PATHS, configurePaperTextures);
   const coverTextures = useTexture(COVER_TEXTURE_PATHS, configureCoverTextures);
+  const frontTexture = useTexture(BOOK_FRONT_TEXTURE_PATH, (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = MAX_TEXTURE_ANISOTROPY;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+  });
+
+  useLayoutEffect(() => {
+    refreshShadowMap(gl);
+    invalidate();
+  }, [gl, invalidate]);
 
   const rootGroupRef = useRef(null);
   const coverBonesRef = useRef(null);
@@ -552,6 +632,7 @@ const Book = ({
     <group ref={rootGroupRef}>
       <BookCover
         textures={coverTextures}
+        frontTexture={frontTexture}
         color={coverColor}
         outlineEnabled={outlineEnabled}
         outlineThickness={outlineThickness}
@@ -754,8 +835,8 @@ const BookSceneEnvironment = ({
       if (objectName === "Table_Main") {
         const shadowCatcherGeo = new THREE.CircleGeometry(0.52, 48);
         const shadowCatcherMat = new THREE.ShadowMaterial({
-          color: "#1d1d1d",
-          opacity: 0.26,
+          color: "#2f2238",
+          opacity: 0.11,
           transparent: true,
           depthWrite: false,
           polygonOffset: true,
@@ -817,13 +898,20 @@ const BookSceneEnvironment = ({
       }
     }
     precompileSceneShaders(gl, r3fScene, camera, animEntries);
+    refreshShadowMap(gl);
+    invalidate();
     return () => {
       for (const { material } of painterlyEntries) {
         setPainterlyGaborMap(material, null);
       }
       bakedMaps?.dispose();
     };
-  }, [animEntries, camera, gl, painterlyEntries, r3fScene, sceneObject]);
+  }, [animEntries, camera, gl, invalidate, painterlyEntries, r3fScene, sceneObject]);
+
+  useLayoutEffect(() => {
+    refreshShadowMap(gl);
+    invalidate();
+  }, [gl, sceneObject, invalidate]);
 
   const introTimelineCtrlRef = useRef(null);
 
@@ -1007,6 +1095,7 @@ const AnimatedDroppingBook = ({
   onBeginningLeftBehind,
   onBeginningReenter,
   onBookOutOfSightReset,
+  onBookLandImpact,
   onReverseComplete,
   onAnimComplete,
 }) => {
@@ -1030,6 +1119,7 @@ const AnimatedDroppingBook = ({
     onBeginningLeftBehind,
     onBeginningReenter,
     onBookOutOfSightReset,
+    onBookLandImpact,
     onReverseComplete,
     onAnimComplete,
   });
@@ -1057,15 +1147,15 @@ const AnimatedDroppingBook = ({
 const SVG_HTML_DISTANCE_FACTOR = 10;
 
 /**
- * Places BeginningScene as a transformed Drei Html layer along the overhead
- * camera ray so it stays fixed in 3D world space and gets left behind outside/behind
- * the camera frustum as the camera descends toward the falling book.
+ * Places BeginningText as a transformed Drei Html layer along the overhead
+ * camera ray in the bottom-left corner so it stays fixed in 3D world space
+ * and gets left behind outside/behind the camera frustum as the camera descends.
  */
-const BeginningSceneHtml = memo(({ started, reversing, replayKey }) => {
+const BeginningSceneHtml = memo(() => {
   const { camera, size } = useThree();
 
   const { position, quaternion, scale } = useMemo(() => {
-    const dirToTarget = CAMERA_TARGET_VECTOR.clone()
+    const dirToTarget = CAMERA_OVERHEAD_TARGET_VECTOR.clone()
       .sub(CAMERA_OVERHEAD_VECTOR)
       .normalize();
     const pos = CAMERA_OVERHEAD_VECTOR.clone().addScaledVector(
@@ -1102,87 +1192,25 @@ const BeginningSceneHtml = memo(({ started, reversing, replayKey }) => {
         style={{
           width: `${size.width}px`,
           height: `${size.height}px`,
+          display: "flex",
+          alignItems: "flex-end",
+          justifyContent: "flex-start",
+          paddingLeft: "1.5rem",
+          paddingBottom: "1.5rem",
+          boxSizing: "border-box",
           pointerEvents: "none",
         }}
       >
-        <BeginningScene
-          width={size.width}
-          height={size.height}
-          started={started}
-          reversing={reversing}
-          replayKey={replayKey}
+        <BeginningText
+          style={{
+            width: "clamp(200px, 27vw, 475px)",
+            maxWidth: "100%",
+            height: "auto",
+            display: "block",
+          }}
         />
       </Html>
     </group>
-  );
-});
-
-const WIPE_DELAY_SECONDS = 12.5;
-const WIPE_DURATION_SECONDS = 2.8;
-
-/**
- * Circular mask wipe from the bottom that covers the screen with the beginning
- * SVG at the end of the booklet sequence instead of scaling the scene out.
- */
-const BeginningWipeOverlay = memo(({ active, replayKey, onComplete }) => {
-  const wipeRef = useRef(null);
-  const svgWrapRef = useRef(null);
-  const onCompleteRef = useRef(onComplete);
-
-  useEffect(() => {
-    onCompleteRef.current = onComplete;
-  }, [onComplete]);
-
-  useGSAP(
-    () => {
-      if (!active || !wipeRef.current || !svgWrapRef.current) return undefined;
-      const wipeTween = gsap.fromTo(
-        wipeRef.current,
-        { clipPath: "circle(0% at 50% 100%)" },
-        {
-          clipPath: "circle(140% at 50% 100%)",
-          delay: WIPE_DELAY_SECONDS,
-          duration: WIPE_DURATION_SECONDS,
-          ease: "power2.inOut",
-          onComplete: () => {
-            onCompleteRef.current?.();
-          },
-        },
-      );
-      const scaleTween = gsap.fromTo(
-        svgWrapRef.current,
-        { scale: 1.22, transformOrigin: "50% 50%" },
-        {
-          scale: 1,
-          delay: WIPE_DELAY_SECONDS,
-          duration: WIPE_DURATION_SECONDS,
-          ease: "power2.out",
-        },
-      );
-      return () => {
-        wipeTween.kill();
-        scaleTween.kill();
-      };
-    },
-    { dependencies: [active, replayKey] },
-  );
-
-  if (!active) return null;
-
-  return (
-    <div
-      ref={wipeRef}
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-50 overflow-hidden"
-      style={{
-        backgroundColor: PAPER_SHEET_COLOR,
-        clipPath: "circle(0% at 50% 100%)",
-      }}
-    >
-      <div ref={svgWrapRef} className="w-full h-full">
-        <BeginningScene started={false} replayKey={replayKey} />
-      </div>
-    </div>
   );
 });
 
@@ -1194,8 +1222,15 @@ const SceneController = ({
   shadowAnimated,
   shadowTriggerKey,
   invalidateKey,
+  sceneThreeRef,
 }) => {
-  const { gl, invalidate } = useThree();
+  const { gl, invalidate, camera, controls } = useThree();
+
+  useEffect(() => {
+    if (sceneThreeRef) {
+      sceneThreeRef.current = { camera, controls };
+    }
+  }, [sceneThreeRef, camera, controls]);
 
   useEffect(() => {
     syncRendererShadows(gl, shadowAnimated, shadowTriggerKey > 0);
@@ -1291,8 +1326,8 @@ const CENTER_SPOT_HEIGHT = 3.5;
 const CENTER_SPOT_ANGLE = 0.27;
 const CENTER_SPOT_DEFAULT_INTENSITY = 2.5;
 const BOOKLET_LIGHT_DIM_FACTOR = 0.62;
-const BOOKLET_LIGHT_DIM_DELAY = 0.95;
-const BOOKLET_LIGHT_DIM_DURATION = 1.4;
+const BOOKLET_LIGHT_DIM_DURATION = 0.65;
+const DIR_LIGHT_DEFAULT_INTENSITY = 0.62;
 
 /**
  * Orients a Three.js RectAreaLight so its local -Z emission axis aims at `target`.
@@ -1360,6 +1395,7 @@ const CenterSpotLight = ({ lightRef = null, intensity }) => {
         shadow-camera-far={7}
         shadow-bias={-0.0002}
         shadow-normalBias={0.002}
+        shadow-radius={5.5}
       />
     </>
   );
@@ -1369,6 +1405,7 @@ const SceneLights = ({
   area1Intensity,
   area2Intensity,
   centerSpotIntensity,
+  reversing = false,
   dimActive = false,
 }) => {
   const { invalidate } = useThree();
@@ -1379,7 +1416,7 @@ const SceneLights = ({
   const dimFactorRef = useRef(1);
   const baseIntensitiesRef = useRef({
     area1: area1Intensity,
-    dir: 0.85,
+    dir: DIR_LIGHT_DEFAULT_INTENSITY,
     area2: area2Intensity,
     spot: centerSpotIntensity,
   });
@@ -1387,50 +1424,94 @@ const SceneLights = ({
   useEffect(() => {
     baseIntensitiesRef.current = {
       area1: area1Intensity,
-      dir: 0.85,
+      dir: DIR_LIGHT_DEFAULT_INTENSITY,
       area2: area2Intensity,
       spot: centerSpotIntensity,
     };
     const f = dimFactorRef.current;
     if (area1Ref.current) area1Ref.current.intensity = area1Intensity * f;
-    if (dirRef.current) dirRef.current.intensity = 0.85 * f;
+    if (dirRef.current)
+      dirRef.current.intensity = DIR_LIGHT_DEFAULT_INTENSITY * f;
     if (area2Ref.current) area2Ref.current.intensity = area2Intensity * f;
     if (spotRef.current) spotRef.current.intensity = centerSpotIntensity * f;
     invalidate();
   }, [area1Intensity, area2Intensity, centerSpotIntensity, invalidate]);
 
+  const applyDimFactor = useCallback(
+    (factor) => {
+      dimFactorRef.current = factor;
+      const base = baseIntensitiesRef.current;
+      if (area1Ref.current) area1Ref.current.intensity = base.area1 * factor;
+      if (dirRef.current) dirRef.current.intensity = base.dir * factor;
+      if (area2Ref.current) area2Ref.current.intensity = base.area2 * factor;
+      if (spotRef.current) spotRef.current.intensity = base.spot * factor;
+      invalidate();
+    },
+    [invalidate],
+  );
+
+  // Dim lights at the exact moment the book clears the table and the table turns purple
   useGSAP(
     () => {
-      const applyFactor = (factor) => {
-        dimFactorRef.current = factor;
-        const base = baseIntensitiesRef.current;
-        if (area1Ref.current) area1Ref.current.intensity = base.area1 * factor;
-        if (dirRef.current) dirRef.current.intensity = base.dir * factor;
-        if (area2Ref.current) area2Ref.current.intensity = base.area2 * factor;
-        if (spotRef.current) spotRef.current.intensity = base.spot * factor;
-        invalidate();
-      };
-
-      if (!dimActive) {
-        applyFactor(1);
-        return undefined;
-      }
-
+      if (!dimActive) return undefined;
       const proxy = { factor: dimFactorRef.current };
-      const tween = gsap.to(proxy, {
+      const dimTween = gsap.to(proxy, {
         factor: BOOKLET_LIGHT_DIM_FACTOR,
-        delay: BOOKLET_LIGHT_DIM_DELAY,
         duration: BOOKLET_LIGHT_DIM_DURATION,
         ease: "power2.out",
-        onUpdate: () => applyFactor(proxy.factor),
-        onComplete: () => applyFactor(BOOKLET_LIGHT_DIM_FACTOR),
+        onUpdate: () => applyDimFactor(proxy.factor),
+        onComplete: () => applyDimFactor(BOOKLET_LIGHT_DIM_FACTOR),
       });
-
       return () => {
-        tween.kill();
+        dimTween.kill();
       };
     },
-    { dependencies: [dimActive, invalidate] },
+    { dependencies: [dimActive, applyDimFactor] },
+  );
+
+  // Return lights smoothly to full strength while the camera zooms out
+  useGSAP(
+    () => {
+      const proxy = { factor: dimFactorRef.current };
+      if (!reversing) {
+        if (Math.abs(dimFactorRef.current - 1) < 1e-4) {
+          applyDimFactor(1);
+          return undefined;
+        }
+        const restoreTween = gsap.to(proxy, {
+          factor: 1,
+          duration: 0.9,
+          ease: "power2.out",
+          onUpdate: () => applyDimFactor(proxy.factor),
+          onComplete: () => applyDimFactor(1),
+        });
+        return () => {
+          restoreTween.kill();
+        };
+      }
+
+      const progressProxy = { t: 0 };
+      let startFactor = dimFactorRef.current;
+      const returnTween = gsap.to(progressProxy, {
+        t: 1,
+        delay: REVERSE_ZOOM_DELAY,
+        duration: CAMERA_REVERSE_DURATION * 0.9,
+        ease: "power2.inOut",
+        onStart: () => {
+          startFactor = dimFactorRef.current;
+        },
+        onUpdate: () => {
+          applyDimFactor(
+            THREE.MathUtils.lerp(startFactor, 1, progressProxy.t),
+          );
+        },
+        onComplete: () => applyDimFactor(1),
+      });
+      return () => {
+        returnTween.kill();
+      };
+    },
+    { dependencies: [reversing, applyDimFactor] },
   );
 
   return (
@@ -1446,7 +1527,7 @@ const SceneLights = ({
       <directionalLight
         ref={dirRef}
         position={[-0.9, 2.2, 1.6]}
-        intensity={0.85}
+        intensity={DIR_LIGHT_DEFAULT_INTENSITY}
         color="#fff4e4"
         castShadow
         shadow-mapSize-width={1024}
@@ -1459,7 +1540,7 @@ const SceneLights = ({
         shadow-camera-bottom={-1.4}
         shadow-bias={-0.0006}
         shadow-normalBias={0.012}
-        shadow-radius={3}
+        shadow-radius={5.5}
       />
       <AimedRectAreaLight
         lightRef={area2Ref}
@@ -1493,8 +1574,9 @@ const App = () => {
   const opennessRef = useRef(0);
   const [isBookOpen, setIsBookOpen] = useState(false);
   const [isReversing, setIsReversing] = useState(false);
-  const reverseDoneFlagsRef = useRef({ physics: false, scene: false });
+  const [isReverseTableReset, setIsReverseTableReset] = useState(false);
   const [isOrbitActive, setIsOrbitActive] = useState(false);
+  const sceneThreeRef = useRef(null);
   const orbitEndTimerRef = useRef(null);
 
   const [params, setParams] = useState({
@@ -1522,14 +1604,14 @@ const App = () => {
     radialBlurAmount: 21,
     radialBlurStart: 70,
     radialBlurEnd: 88,
-    skyTurbidity: 11.3,
+    skyTurbidity: 0,
     skyRayleigh: 1.35,
     skyMieCoefficient: 0.004,
     skyMieDirectionalG: 0.82,
-    skySunElevation: 25,
+    skySunElevation: 10,
     skySunAzimuth: 180,
-    skyCloudCoverage: 0.72,
-    skyCloudDensity: 0.05,
+    skyCloudCoverage: 0.45,
+    skyCloudDensity: 0.13,
     skyCloudElevation: 0,
     skyShowSunDisc: false,
     skyTintColor: "#bc58d0",
@@ -1567,15 +1649,16 @@ const App = () => {
     if (activeColorVar === "var(--color-green)") return "#2c6b49";
     return null;
   }, [hoveredVoteColor, voteFeedbackColorKey, lastFilledVoteColor]);
-  const bookOutlineColor = useMemo(() => {
-    if (winningTableColor === "#8f383b") return "#682528";
-    if (winningTableColor === "#36528c") return "#243966";
-    if (winningTableColor === "#2c6b49") return "#1e4d33";
-    return "#622e84";
-  }, [winningTableColor]);
   const bookletRightEdgeRef = useRef(Infinity);
+  const bookletJumpTriggerRef = useRef(null);
   const handleBookletRightEdgeChange = useCallback((edge) => {
     bookletRightEdgeRef.current = edge;
+  }, []);
+  const registerBookletJumpTrigger = useCallback((fn) => {
+    bookletJumpTriggerRef.current = fn;
+  }, []);
+  const handleBookLandImpact = useCallback(() => {
+    bookletJumpTriggerRef.current?.();
   }, []);
   const selectedCharacterSlot = useStoryStore(
     (state) =>
@@ -1682,8 +1765,8 @@ const App = () => {
       openCtrlRef.current?.updateDisplay();
     }
     opennessRef.current = 0;
-    reverseDoneFlagsRef.current = { physics: false, scene: false };
     setIsReversing(false);
+    setIsReverseTableReset(false);
     setIsBookOpen(false);
     setShowBeginningOverlay(true);
     setParams((prev) => ({
@@ -1700,35 +1783,19 @@ const App = () => {
   }, [triggerReplay]);
 
   const handleEndingComplete = useCallback(() => {
-    reverseDoneFlagsRef.current = { physics: false, scene: false };
+    setIsReverseTableReset(false);
     setIsReversing(true);
   }, []);
 
   const handleBookOutOfSightReset = useCallback(() => {
     useStoryStore.getState().resetRows();
     setIsBookOpen(false);
+    setIsReverseTableReset(true);
   }, []);
 
-  const markReverseSettledPart = useCallback(
-    (part) => {
-      reverseDoneFlagsRef.current[part] = true;
-      if (
-        reverseDoneFlagsRef.current.physics &&
-        reverseDoneFlagsRef.current.scene
-      ) {
-        triggerReplay({ resetStory: true });
-      }
-    },
-    [triggerReplay],
-  );
-
-  const handleWipeComplete = useCallback(() => {
+  const handleReverseComplete = useCallback(() => {
     triggerReplay({ resetStory: true });
   }, [triggerReplay]);
-
-  const handleReverseComplete = useCallback(() => {
-    markReverseSettledPart("physics");
-  }, [markReverseSettledPart]);
 
   const handleBeginningReenter = useCallback(() => {
     setShowBeginningOverlay(true);
@@ -1790,6 +1857,27 @@ const App = () => {
           .rowStates.every((status) => status === "filled-in");
         triggerReplayRef.current({ resetStory: storyDone });
       },
+      copyCameraPose: () => {
+        const three = sceneThreeRef.current;
+        if (!three?.camera) return;
+        const round = (v) => Math.round(v * 10000) / 10000;
+        const p = three.camera.position;
+        const t = three.controls?.target;
+        const payload = {
+          position: [round(p.x), round(p.y), round(p.z)],
+          target: t ? [round(t.x), round(t.y), round(t.z)] : null,
+          fov: round(three.camera.fov ?? 75),
+        };
+        const json = JSON.stringify(payload, null, 2);
+        console.log("Camera Pose:", json);
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(json).catch(() => {
+            window.prompt("Copy camera pose:", json);
+          });
+        } else {
+          window.prompt("Copy camera pose:", json);
+        }
+      },
       bgColor: PAPER_SHEET_COLOR,
       area1Intensity: 0.9,
       area2Intensity: 1.7,
@@ -1805,14 +1893,14 @@ const App = () => {
       radialBlurAmount: 21,
       radialBlurStart: 70,
       radialBlurEnd: 88,
-      skyTurbidity: 11.3,
+      skyTurbidity: 0,
       skyRayleigh: 1.35,
       skyMieCoefficient: 0.004,
       skyMieDirectionalG: 0.82,
-      skySunElevation: 25,
+      skySunElevation: 10,
       skySunAzimuth: 180,
-      skyCloudCoverage: 0.72,
-      skyCloudDensity: 0.05,
+      skyCloudCoverage: 0.45,
+      skyCloudDensity: 0.13,
       skyCloudElevation: 0,
       skyShowSunDisc: false,
       skyTintColor: "#bc58d0",
@@ -1849,6 +1937,7 @@ const App = () => {
       .add(state, "orbitEnabled")
       .name("Orbit Controls")
       .onChange(update);
+    cameraFolder.add(state, "copyCameraPose").name("Copy Camera Pose");
 
     const outlineFolder = gui.addFolder("Sketch Outline");
     outlineFolder.add(state, "outlineEnabled").name("Enabled").onChange(update);
@@ -1991,7 +2080,7 @@ const App = () => {
           manualOpenKey: prev.manualOpenKey + 1,
         }));
         requestAnimationFrame(() => {
-          reverseDoneFlagsRef.current = { physics: false, scene: false };
+          setIsReverseTableReset(false);
           setIsReversing(true);
         });
       },
@@ -2099,52 +2188,19 @@ const App = () => {
     params.radialBlurEnd,
   ]);
 
-  useGSAP(
-    () => {
-      if (!params.radialBlurEnabled || params.radialBlurAmount <= 0) {
-        isBlurTweeningRef.current = false;
-        return undefined;
-      }
-
-      const startFrom = 0;
-      const endFrom = 30;
-
-      if (!params.isIntroStarted) {
-        isBlurTweeningRef.current = true;
-        applyRadialBlurMasks(startFrom, endFrom);
-        return undefined;
-      }
-
-      isBlurTweeningRef.current = true;
-      applyRadialBlurMasks(startFrom, endFrom);
-      const proxy = { start: startFrom, end: endFrom };
-      const tween = gsap.to(proxy, {
-        start: params.radialBlurStart,
-        end: params.radialBlurEnd,
-        delay: 1.4,
-        duration: 3.2,
-        ease: "power2.inOut",
-        onUpdate: () => applyRadialBlurMasks(proxy.start, proxy.end),
-        onComplete: () => {
-          isBlurTweeningRef.current = false;
-          applyRadialBlurMasks(params.radialBlurStart, params.radialBlurEnd);
-        },
-      });
-      return () => {
-        isBlurTweeningRef.current = false;
-        tween.kill();
-      };
-    },
-    {
-      dependencies: [
-        applyRadialBlurMasks,
-        params.isIntroStarted,
-        params.replayKey,
-        params.radialBlurEnabled,
-      ],
-      revertOnUpdate: true,
-    },
-  );
+  useEffect(() => {
+    isBlurTweeningRef.current = false;
+    if (params.radialBlurEnabled && params.radialBlurAmount > 0) {
+      applyRadialBlurMasks(params.radialBlurStart, params.radialBlurEnd);
+    }
+  }, [
+    applyRadialBlurMasks,
+    params.radialBlurEnabled,
+    params.radialBlurAmount,
+    params.radialBlurStart,
+    params.radialBlurEnd,
+    params.replayKey,
+  ]);
 
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
   const radialBlurLayers =
@@ -2185,9 +2241,9 @@ const App = () => {
       <Canvas
         frameloop={isRenderingActive ? "always" : "demand"}
         dpr={[1, 1.5]}
-        shadows
+        shadows="percentage"
         gl={{ powerPreference: "high-performance", antialias: true }}
-        camera={{ position: DEFAULT_CAMERA_POSITION }}
+        camera={{ position: DEFAULT_CAMERA_POSITION, fov: 75 }}
         style={{ background: "transparent" }}
       >
         <BackgroundTransition
@@ -2200,8 +2256,11 @@ const App = () => {
           mainRef={mainRef}
         />
         <SceneController
+          sceneThreeRef={sceneThreeRef}
           shadowAnimated={
-            (params.isIntroStarted && !params.isAnimComplete) || isReversing
+            (params.isIntroStarted && !params.isAnimComplete) ||
+            isReversing ||
+            (!params.isIntroStarted && params.replayKey > 0)
           }
           shadowTriggerKey={
             params.manualOpenKey +
@@ -2236,13 +2295,14 @@ const App = () => {
           area1Intensity={params.area1Intensity}
           area2Intensity={params.area2Intensity}
           centerSpotIntensity={params.centerSpotIntensity}
-          dimActive={isReversing}
+          reversing={isReversing}
+          dimActive={isReversing && isReverseTableReset}
         />
 
         <OrbitControls
           makeDefault
           enabled={params.orbitEnabled && !isCameraScripted}
-          target={CAMERA_TARGET}
+          target={params.isIntroStarted ? CAMERA_TARGET : CAMERA_OVERHEAD_TARGET}
           onStart={handleOrbitStart}
           onEnd={handleOrbitEnd}
         />
@@ -2294,12 +2354,13 @@ const App = () => {
             outlineEnabled={params.outlineEnabled}
             outlineThickness={params.outlineThickness * 1.2}
             sketchWobble={params.sketchWobble}
-            outlineColor={bookOutlineColor}
+            outlineColor={params.outlineColor}
             onOpennessUiSync={handleOpennessUiSync}
             onBookOpenChange={handleBookOpenChange}
             onBeginningLeftBehind={handleBeginningLeftBehind}
             onBeginningReenter={handleBeginningReenter}
             onBookOutOfSightReset={handleBookOutOfSightReset}
+            onBookLandImpact={handleBookLandImpact}
             onReverseComplete={handleReverseComplete}
             onAnimComplete={handleAnimComplete}
           />
@@ -2310,25 +2371,15 @@ const App = () => {
             sketchWobble={params.sketchWobble}
             outlineColor={params.outlineColor}
             onRightEdgeChange={handleBookletRightEdgeChange}
+            registerJumpTrigger={registerBookletJumpTrigger}
           />
           <TableCtaEtching
             active={isReversing}
             swipeEdgeRef={bookletRightEdgeRef}
           />
-          {showBeginningOverlay && (
-            <BeginningSceneHtml
-              started={params.isIntroStarted}
-              reversing={isReversing}
-              replayKey={params.replayKey}
-            />
-          )}
+          {showBeginningOverlay && <BeginningSceneHtml />}
         </Suspense>
       </Canvas>
-      <BeginningWipeOverlay
-        active={isReversing}
-        replayKey={params.replayKey}
-        onComplete={handleWipeComplete}
-      />
       {radialBlurLayers.map((layer, index) => (
         <div
           key={index}

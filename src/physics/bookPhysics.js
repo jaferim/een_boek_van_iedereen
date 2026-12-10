@@ -9,8 +9,9 @@ import {
   BOOK_TABLE_SCALE,
   BOOKLET_TABLE_SCALE,
   CAMERA_CLOSE_VECTOR,
-  CAMERA_OVERHEAD_HEIGHT,
+  CAMERA_OVERHEAD_TARGET_VECTOR,
   CAMERA_OVERHEAD_VECTOR,
+  CAMERA_REVERSE_DURATION,
   CAMERA_TARGET_VECTOR,
   COVER_DEPTH,
   COVER_OUTLINE_BASE,
@@ -18,6 +19,7 @@ import {
   PAGE_DEPTH,
   PAGE_HEIGHT,
   PAGE_WIDTH,
+  REVERSE_ZOOM_DELAY,
   SPINE_WIDTH,
   SVG_HTML_DISTANCE,
   TABLE_CENTER_XZ,
@@ -26,12 +28,13 @@ import {
 
 const CAMERA_ZOOM_DELAY = 0.1;
 const CAMERA_FOLLOW_DURATION = 7.4;
-const BOOK_DROP_DELAY = 2.45;
-const BOOK_DROP_HEIGHT = CAMERA_OVERHEAD_HEIGHT + 0.35;
-const BOOK_OPEN_DURATION = 1.65;
+const BOOK_OPEN_DELAY = 3.8;
+const BOOK_OPEN_DURATION = 2.8;
+const LOOP_DROP_HEIGHT = 3.2;
+const BOOKLET_EXIT_LIFT = 2.8;
 
 const SVG_PLANE_POS = (() => {
-  const dir = CAMERA_TARGET_VECTOR.clone()
+  const dir = CAMERA_OVERHEAD_TARGET_VECTOR.clone()
     .sub(CAMERA_OVERHEAD_VECTOR)
     .normalize();
   return CAMERA_OVERHEAD_VECTOR.clone().addScaledVector(dir, SVG_HTML_DISTANCE);
@@ -54,24 +57,8 @@ const BOOK_YAW_QUAT = (() => {
 })();
 const BOOK_YAW_INV_QUAT = BOOK_YAW_QUAT.clone().invert();
 const BOOK_DROP_INIT_TILT = new THREE.Quaternion().setFromEuler(
-  new THREE.Euler(0.11, 0, -0.08, "XYZ"),
+  new THREE.Euler(0.09, 0, -0.07, "XYZ"),
 );
-
-export const initBookDropBody = (bookBody) => {
-  const initQuat = BOOK_DROP_INIT_TILT.clone().multiply(BOOK_YAW_QUAT);
-  bookBody.type = CANNON.Body.KINEMATIC;
-  bookBody.mass = 0;
-  bookBody.updateMassProperties();
-  bookBody.position.set(
-    BOOK_POSITION[0],
-    BOOK_POSITION[1] + BOOK_DROP_HEIGHT,
-    BOOK_POSITION[2],
-  );
-  bookBody.velocity.set(0, 0, 0);
-  bookBody.angularVelocity.set(0, 0, 0);
-  bookBody.quaternion.set(initQuat.x, initQuat.y, initQuat.z, initQuat.w);
-  bookBody.wakeUp();
-};
 
 export const setCameraPose = (camera, controls, positionVec, targetVec) => {
   camera.position.copy(positionVec);
@@ -96,20 +83,20 @@ export const useBookDropPhysics = ({
   onBeginningLeftBehind,
   onBeginningReenter,
   onBookOutOfSightReset,
+  onBookLandImpact,
   onReverseComplete,
   onAnimComplete,
 }) => {
   const { camera, controls, invalidate } = useThree();
   const simRef = useRef(null);
   const tempBodyQuatRef = useRef(new THREE.Quaternion());
-  const tempTiltQuatRef = useRef(new THREE.Quaternion());
-  const identityQuatRef = useRef(new THREE.Quaternion());
   const callbacksRef = useRef({
     onOpennessUiSync,
     onBookOpenChange,
     onBeginningLeftBehind,
     onBeginningReenter,
     onBookOutOfSightReset,
+    onBookLandImpact,
     onReverseComplete,
     onAnimComplete,
   });
@@ -121,6 +108,7 @@ export const useBookDropPhysics = ({
       onBeginningLeftBehind,
       onBeginningReenter,
       onBookOutOfSightReset,
+      onBookLandImpact,
       onReverseComplete,
       onAnimComplete,
     };
@@ -130,6 +118,7 @@ export const useBookDropPhysics = ({
     onBeginningLeftBehind,
     onBeginningReenter,
     onBookOutOfSightReset,
+    onBookLandImpact,
     onReverseComplete,
     onAnimComplete,
   ]);
@@ -147,18 +136,16 @@ export const useBookDropPhysics = ({
       groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
       groupRef.current.position.set(
         BOOK_POSITION[0],
-        BOOK_POSITION[1] + BOOK_DROP_HEIGHT,
+        BOOK_POSITION[1],
         BOOK_POSITION[2],
       );
-      groupRef.current.quaternion
-        .copy(BOOK_DROP_INIT_TILT)
-        .multiply(BOOK_BASE_QUAT);
+      groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
     }
     setCameraPose(
       camera,
       controls,
       CAMERA_OVERHEAD_VECTOR,
-      CAMERA_TARGET_VECTOR,
+      CAMERA_OVERHEAD_TARGET_VECTOR,
     );
     invalidate();
 
@@ -167,47 +154,7 @@ export const useBookDropPhysics = ({
       return undefined;
     }
 
-    const world = new CANNON.World({
-      gravity: new CANNON.Vec3(0, -9.81, 0),
-    });
-
-    const tableMat = new CANNON.Material("table");
-    const bookMat = new CANNON.Material("book");
-    world.addContactMaterial(
-      new CANNON.ContactMaterial(tableMat, bookMat, {
-        restitution: 0.24,
-        friction: 0.55,
-      }),
-    );
-
-    const tableBody = new CANNON.Body({
-      mass: 0,
-      material: tableMat,
-      shape: new CANNON.Box(new CANNON.Vec3(0.8, 0.1, 0.8)),
-      position: new CANNON.Vec3(
-        TABLE_CENTER_XZ[0],
-        TABLE_TOP_Y - 0.1,
-        TABLE_CENTER_XZ[1],
-      ),
-    });
-    world.addBody(tableBody);
-
-    const bookBody = new CANNON.Body({
-      mass: 0,
-      type: CANNON.Body.KINEMATIC,
-      material: bookMat,
-      shape: new CANNON.Box(BOOK_CLOSED_HALF_EXTENTS),
-      linearDamping: 0.08,
-      angularDamping: 0.45,
-    });
-    initBookDropBody(bookBody);
-    world.addBody(bookBody);
-
     const sim = {
-      world,
-      bookBody,
-      dropped: false,
-      impacted: false,
       openProgress: 0,
       bookSettled: false,
       cameraSettled: false,
@@ -228,7 +175,7 @@ export const useBookDropPhysics = ({
     };
 
     const camStartOffset =
-      CAMERA_OVERHEAD_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
+      CAMERA_OVERHEAD_VECTOR.clone().sub(CAMERA_OVERHEAD_TARGET_VECTOR);
     const camCloseOffset =
       CAMERA_CLOSE_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
     let camStartDist = Math.max(0.05, camStartOffset.length());
@@ -236,40 +183,47 @@ export const useBookDropPhysics = ({
     const camStartDir = camStartOffset.clone().divideScalar(camStartDist);
     const camCloseDir = camCloseOffset.clone().normalize();
     const camCurrDir = new THREE.Vector3();
+    const camCurrTarget = new THREE.Vector3();
     const camForward = new THREE.Vector3();
     const toSvgPlane = new THREE.Vector3();
     let leftBeginningBehind = false;
     let hasCapturedCamStart = false;
+    let startPolar = Math.acos(THREE.MathUtils.clamp(camStartDir.y, -1, 1));
+    let startAzimuth = Math.atan2(camStartDir.x, camStartDir.z);
+    const closePolar = Math.acos(THREE.MathUtils.clamp(camCloseDir.y, -1, 1));
+    const closeAzimuth = BOOK_ROTATION_Z;
+    let deltaAzimuth =
+      ((closeAzimuth - startAzimuth + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (deltaAzimuth < -Math.PI) deltaAzimuth += Math.PI * 2;
     const camProxy = { t: 0 };
     const openProxy = { t: 0 };
 
     const ensureCamStart = () => {
       if (hasCapturedCamStart) return;
       hasCapturedCamStart = true;
-      camStartOffset.copy(camera.position).sub(CAMERA_TARGET_VECTOR);
+      camStartOffset.copy(camera.position).sub(CAMERA_OVERHEAD_TARGET_VECTOR);
       const dist = camStartOffset.length();
       if (dist > 0.05) {
         camStartDist = dist;
         camStartDir.copy(camStartOffset).divideScalar(dist);
+        startPolar = Math.acos(THREE.MathUtils.clamp(camStartDir.y, -1, 1));
+        startAzimuth = Math.atan2(camStartDir.x, camStartDir.z);
+        deltaAzimuth =
+          ((closeAzimuth - startAzimuth + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (deltaAzimuth < -Math.PI) deltaAzimuth += Math.PI * 2;
       }
     };
 
-    const handleCollide = (event) => {
-      if (
-        event.body !== tableBody ||
-        !sim.dropped ||
-        sim.impacted ||
-        isDisposed
-      ) {
-        return;
-      }
-      sim.impacted = true;
-      sim.openTween = gsap.to(openProxy, {
+    const tl = gsap.timeline();
+    sim.tl = tl;
+    tl.to(
+      openProxy,
+      {
         t: 1,
         duration: BOOK_OPEN_DURATION,
-        ease: "power3.out",
+        ease: "power2.inOut",
         onUpdate: () => {
-          if (isDisposed) return;
+          if (isDisposed || tl.reversed()) return;
           sim.openProgress = openProxy.t;
           if (opennessRef) {
             opennessRef.current = openProxy.t;
@@ -282,7 +236,7 @@ export const useBookDropPhysics = ({
           invalidate();
         },
         onComplete: () => {
-          if (isDisposed) return;
+          if (isDisposed || tl.reversed()) return;
           sim.openProgress = 1;
           sim.bookSettled = true;
           if (opennessRef) {
@@ -303,23 +257,8 @@ export const useBookDropPhysics = ({
           invalidate();
           checkAllSettled();
         },
-      });
-    };
-    bookBody.addEventListener("collide", handleCollide);
-
-    const tl = gsap.timeline();
-    sim.tl = tl;
-    tl.call(
-      () => {
-        if (isDisposed || tl.reversed()) return;
-        sim.dropped = true;
-        bookBody.type = CANNON.Body.DYNAMIC;
-        bookBody.mass = 1.6;
-        bookBody.updateMassProperties();
-        bookBody.wakeUp();
       },
-      null,
-      BOOK_DROP_DELAY,
+      BOOK_OPEN_DELAY,
     );
     tl.to(
       camProxy,
@@ -337,18 +276,26 @@ export const useBookDropPhysics = ({
           // Exponential distance interpolation keeps screen-space magnification silky smooth near the book
           const dist =
             camStartDist * Math.pow(camCloseDist / camStartDist, camProxy.t);
-          camCurrDir
-            .copy(camStartDir)
-            .lerp(camCloseDir, camProxy.t)
-            .normalize();
+          // Spherical direction interpolation rotates azimuth smoothly to BOOK_ROTATION_Z in sync with zoom
+          const polar = THREE.MathUtils.lerp(startPolar, closePolar, camProxy.t);
+          const azimuth = startAzimuth + deltaAzimuth * camProxy.t;
+          const sinPolar = Math.sin(polar);
+          camCurrDir.set(
+            sinPolar * Math.sin(azimuth),
+            Math.cos(polar),
+            sinPolar * Math.cos(azimuth),
+          );
+          camCurrTarget
+            .copy(CAMERA_OVERHEAD_TARGET_VECTOR)
+            .lerp(CAMERA_TARGET_VECTOR, camProxy.t);
           camera.position
-            .copy(CAMERA_TARGET_VECTOR)
+            .copy(camCurrTarget)
             .addScaledVector(camCurrDir, dist);
           if (controls) {
-            controls.target.copy(CAMERA_TARGET_VECTOR);
+            controls.target.copy(camCurrTarget);
             controls.update();
           } else {
-            camera.lookAt(CAMERA_TARGET_VECTOR);
+            camera.lookAt(camCurrTarget);
           }
           invalidate();
           if (
@@ -378,59 +325,10 @@ export const useBookDropPhysics = ({
       CAMERA_ZOOM_DELAY,
     );
 
-    const stepPhysics = (_time, deltaMs) => {
-      const group = groupRef.current;
-      if (!group || !sim.dropped || sim.bookSettled) return;
-
-      const dt = Math.min((deltaMs || 16.67) / 1000, 0.05);
-      sim.world.step(1 / 60, dt, 3);
-
-      if (sim.impacted) {
-        sim.bookBody.position.x = THREE.MathUtils.lerp(
-          sim.bookBody.position.x,
-          BOOK_POSITION[0],
-          Math.min(1, dt * 10),
-        );
-        sim.bookBody.position.z = THREE.MathUtils.lerp(
-          sim.bookBody.position.z,
-          BOOK_POSITION[2],
-          Math.min(1, dt * 10),
-        );
-      }
-
-      const settleWeight = THREE.MathUtils.smoothstep(
-        sim.openProgress,
-        0.25,
-        0.75,
-      );
-      const bq = sim.bookBody.quaternion;
-      const bodyQuat = tempBodyQuatRef.current.set(bq.x, bq.y, bq.z, bq.w);
-      const tiltQuat = tempTiltQuatRef.current
-        .copy(bodyQuat)
-        .multiply(BOOK_YAW_INV_QUAT)
-        .slerp(identityQuatRef.current, settleWeight);
-
-      const bp = sim.bookBody.position;
-      group.position.set(
-        THREE.MathUtils.lerp(bp.x, BOOK_POSITION[0], settleWeight),
-        THREE.MathUtils.lerp(
-          Math.max(bp.y, BOOK_POSITION[1]),
-          BOOK_POSITION[1],
-          settleWeight,
-        ),
-        THREE.MathUtils.lerp(bp.z, BOOK_POSITION[2], settleWeight),
-      );
-      group.quaternion.copy(tiltQuat).multiply(BOOK_BASE_QUAT);
-    };
-
-    gsap.ticker.add(stepPhysics);
-
     return () => {
       isDisposed = true;
       tl.kill();
       sim.openTween?.kill();
-      gsap.ticker.remove(stepPhysics);
-      bookBody.removeEventListener("collide", handleCollide);
       simRef.current = null;
     };
   }, [
@@ -545,15 +443,242 @@ export const useBookDropPhysics = ({
     };
     gsap.ticker.add(stepFlyOff);
 
+    const revCloseOffset =
+      CAMERA_CLOSE_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
+    const revOverheadOffset =
+      CAMERA_OVERHEAD_VECTOR.clone().sub(CAMERA_OVERHEAD_TARGET_VECTOR);
+    const revStartDist = Math.max(0.05, revCloseOffset.length());
+    const revEndDist = Math.max(0.05, revOverheadOffset.length());
+    const revStartDir = revCloseOffset.clone().divideScalar(revStartDist);
+    const revEndDir = revOverheadOffset.clone().divideScalar(revEndDist);
+    const revStartPolar = Math.acos(
+      THREE.MathUtils.clamp(revStartDir.y, -1, 1),
+    );
+    const revEndPolar = Math.acos(THREE.MathUtils.clamp(revEndDir.y, -1, 1));
+    const revStartAzimuth = BOOK_ROTATION_Z;
+    const revEndAzimuth = Math.atan2(revEndDir.x, revEndDir.z);
+    let revDeltaAzimuth =
+      ((revEndAzimuth - revStartAzimuth + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (revDeltaAzimuth < -Math.PI) revDeltaAzimuth += Math.PI * 2;
+    const revCurrDir = new THREE.Vector3();
+    const revCurrTarget = new THREE.Vector3();
+    const revForward = new THREE.Vector3();
+    const revToSvgPlane = new THREE.Vector3();
+    let reenteredBeginning = false;
+    let activeDropCleanup = null;
+    const revCamProxy = { t: 0 };
+
+    const startSkyDropForNextLoop = () => {
+      if (isReverted || !groupRef.current) return;
+
+      const dropWorld = new CANNON.World({
+        gravity: new CANNON.Vec3(0, -9.81, 0),
+      });
+      const dropTableMat = new CANNON.Material("loopDropTable");
+      const dropBookMat = new CANNON.Material("loopDropBook");
+      dropWorld.addContactMaterial(
+        new CANNON.ContactMaterial(dropTableMat, dropBookMat, {
+          restitution: 0.22,
+          friction: 0.55,
+        }),
+      );
+      const dropTableBody = new CANNON.Body({
+        mass: 0,
+        material: dropTableMat,
+      });
+      dropTableBody.addShape(new CANNON.Plane());
+      dropTableBody.position.set(0, TABLE_TOP_Y, 0);
+      dropTableBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+      dropWorld.addBody(dropTableBody);
+
+      const initDropQuat = BOOK_DROP_INIT_TILT.clone().multiply(BOOK_YAW_QUAT);
+      const dropBody = new CANNON.Body({
+        mass: 1.6,
+        material: dropBookMat,
+        shape: new CANNON.Box(BOOK_CLOSED_HALF_EXTENTS),
+        linearDamping: 0.08,
+        angularDamping: 0.45,
+        position: new CANNON.Vec3(
+          BOOK_POSITION[0],
+          BOOK_POSITION[1] + LOOP_DROP_HEIGHT,
+          BOOK_POSITION[2],
+        ),
+      });
+      dropBody.quaternion.set(
+        initDropQuat.x,
+        initDropQuat.y,
+        initDropQuat.z,
+        initDropQuat.w,
+      );
+      dropWorld.addBody(dropBody);
+
+      groupRef.current.visible = true;
+      groupRef.current.scale.setScalar(BOOK_TABLE_SCALE);
+      groupRef.current.position.set(
+        BOOK_POSITION[0],
+        BOOK_POSITION[1] + LOOP_DROP_HEIGHT,
+        BOOK_POSITION[2],
+      );
+      groupRef.current.quaternion
+        .copy(BOOK_DROP_INIT_TILT)
+        .multiply(BOOK_BASE_QUAT);
+      invalidate();
+
+      let dropElapsed = 0;
+      let impacted = false;
+      let settled = false;
+      const onDropCollide = (event) => {
+        if (event.body !== dropTableBody || impacted || isReverted) return;
+        impacted = true;
+        // Startle the booklet upward at the exact moment the book hits the table
+        callbacksRef.current.onBookLandImpact?.();
+      };
+      dropBody.addEventListener("collide", onDropCollide);
+
+      const stepDrop = (_time, deltaMs) => {
+        if (isReverted || settled || !groupRef.current) return;
+        const dt = Math.min((deltaMs || 16.67) / 1000, 0.05);
+        dropElapsed += dt;
+        dropWorld.step(1 / 60, dt, 3);
+
+        if (impacted) {
+          dropBody.position.x = THREE.MathUtils.lerp(
+            dropBody.position.x,
+            BOOK_POSITION[0],
+            Math.min(1, dt * 10),
+          );
+          dropBody.position.z = THREE.MathUtils.lerp(
+            dropBody.position.z,
+            BOOK_POSITION[2],
+            Math.min(1, dt * 10),
+          );
+        }
+
+        const settleWeight = impacted
+          ? THREE.MathUtils.smoothstep(dropElapsed, 1.0, 2.0)
+          : 0;
+        const bp = dropBody.position;
+        groupRef.current.position.set(
+          THREE.MathUtils.lerp(bp.x, BOOK_POSITION[0], settleWeight),
+          THREE.MathUtils.lerp(
+            Math.max(bp.y, BOOK_POSITION[1]),
+            BOOK_POSITION[1],
+            settleWeight,
+          ),
+          THREE.MathUtils.lerp(bp.z, BOOK_POSITION[2], settleWeight),
+        );
+        const bq = dropBody.quaternion;
+        tempBodyQuatRef.current
+          .set(bq.x, bq.y, bq.z, bq.w)
+          .multiply(BOOK_YAW_INV_QUAT)
+          .multiply(BOOK_BASE_QUAT);
+        groupRef.current.quaternion
+          .copy(tempBodyQuatRef.current)
+          .slerp(BOOK_BASE_QUAT, settleWeight);
+        invalidate();
+
+        if (settleWeight >= 1 || dropElapsed >= 2.15) {
+          settled = true;
+          if (!impacted) {
+            impacted = true;
+            callbacksRef.current.onBookLandImpact?.();
+          }
+          groupRef.current.position.set(
+            BOOK_POSITION[0],
+            BOOK_POSITION[1],
+            BOOK_POSITION[2],
+          );
+          groupRef.current.quaternion.copy(BOOK_BASE_QUAT);
+          gsap.ticker.remove(stepDrop);
+          dropBody.removeEventListener("collide", onDropCollide);
+          invalidate();
+          callbacksRef.current.onReverseComplete?.();
+        }
+      };
+      gsap.ticker.add(stepDrop);
+
+      activeDropCleanup = () => {
+        gsap.ticker.remove(stepDrop);
+        dropBody.removeEventListener("collide", onDropCollide);
+      };
+    };
+
+    const reverseCamTween = gsap.to(revCamProxy, {
+      t: 1,
+      delay: REVERSE_ZOOM_DELAY,
+      duration: CAMERA_REVERSE_DURATION,
+      ease: "power3.inOut",
+      onUpdate: () => {
+        if (isReverted) return;
+        const dist =
+          revStartDist * Math.pow(revEndDist / revStartDist, revCamProxy.t);
+        const polar = THREE.MathUtils.lerp(
+          revStartPolar,
+          revEndPolar,
+          revCamProxy.t,
+        );
+        const azimuth = revStartAzimuth + revDeltaAzimuth * revCamProxy.t;
+        const sinPolar = Math.sin(polar);
+        revCurrDir.set(
+          sinPolar * Math.sin(azimuth),
+          Math.cos(polar),
+          sinPolar * Math.cos(azimuth),
+        );
+        revCurrTarget
+          .copy(CAMERA_TARGET_VECTOR)
+          .lerp(CAMERA_OVERHEAD_TARGET_VECTOR, revCamProxy.t);
+        camera.position.copy(revCurrTarget).addScaledVector(revCurrDir, dist);
+        if (controls) {
+          controls.target.copy(revCurrTarget);
+          controls.update();
+        } else {
+          camera.lookAt(revCurrTarget);
+        }
+        invalidate();
+        if (
+          !reenteredBeginning &&
+          callbacksRef.current.onBeginningReenter
+        ) {
+          revForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+          revToSvgPlane.copy(SVG_PLANE_POS).sub(camera.position);
+          if (revToSvgPlane.dot(revForward) > 0.05) {
+            reenteredBeginning = true;
+            callbacksRef.current.onBeginningReenter();
+          }
+        }
+      },
+      onComplete: () => {
+        if (isReverted) return;
+        setCameraPose(
+          camera,
+          controls,
+          CAMERA_OVERHEAD_VECTOR,
+          CAMERA_OVERHEAD_TARGET_VECTOR,
+        );
+        invalidate();
+        startSkyDropForNextLoop();
+      },
+    });
+
     return () => {
       isReverted = true;
+      activeDropCleanup?.();
+      reverseCamTween.kill();
       gsap.ticker.remove(stepFlyOff);
       if (bookGroup) {
         bookGroup.visible = true;
         bookGroup.scale.setScalar(BOOK_TABLE_SCALE);
       }
     };
-  }, [groupRef, invalidate, opennessApplyRef, opennessRef, reversing]);
+  }, [
+    camera,
+    controls,
+    groupRef,
+    invalidate,
+    opennessApplyRef,
+    opennessRef,
+    reversing,
+  ]);
 
   useEffect(() => {
     if (manualOpenKey === 0) return;
@@ -605,14 +730,20 @@ export const useBookletThrowPhysics = ({
   active = false,
   applyOpennessRef = null,
   onRightEdgeChange = null,
+  registerJumpTrigger = null,
 }) => {
   const { invalidate } = useThree();
   const tempBodyQuatRef = useRef(new THREE.Quaternion());
   const onRightEdgeChangeRef = useRef(onRightEdgeChange);
+  const registerJumpTriggerRef = useRef(registerJumpTrigger);
 
   useEffect(() => {
     onRightEdgeChangeRef.current = onRightEdgeChange;
   }, [onRightEdgeChange]);
+
+  useEffect(() => {
+    registerJumpTriggerRef.current = registerJumpTrigger;
+  }, [registerJumpTrigger]);
 
   useLayoutEffect(() => {
     const group = groupRef.current;
@@ -680,7 +811,45 @@ export const useBookletThrowPhysics = ({
     let opened = false;
     let settled = false;
     const openProxy = { t: 0 };
+    const jumpProxy = { t: 0 };
     let openTween = null;
+    let jumpTween = null;
+    let jumped = false;
+
+    const triggerJump = () => {
+      if (jumped || isDisposed || !groupRef.current) return;
+      jumped = true;
+      settled = true;
+      openTween?.kill();
+      groupRef.current.visible = true;
+
+      const startY = groupRef.current.position.y;
+      const startQuat = groupRef.current.quaternion.clone();
+      const jumpTilt = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(-0.42, 0.14, -0.22, "XYZ"),
+      );
+      const endQuat = startQuat.clone().multiply(jumpTilt);
+
+      jumpTween = gsap.to(jumpProxy, {
+        t: 1,
+        duration: 0.46,
+        ease: "power2.out",
+        onUpdate: () => {
+          if (isDisposed || !groupRef.current) return;
+          groupRef.current.position.y =
+            startY + BOOKLET_EXIT_LIFT * jumpProxy.t;
+          groupRef.current.quaternion.copy(startQuat).slerp(endQuat, jumpProxy.t);
+          invalidate();
+        },
+        onComplete: () => {
+          if (isDisposed || !groupRef.current) return;
+          groupRef.current.visible = false;
+          invalidate();
+        },
+      });
+    };
+
+    registerJumpTriggerRef.current?.(triggerJump);
 
     const stepThrow = (_time, deltaMs) => {
       if (isDisposed || settled || !groupRef.current) return;
@@ -737,8 +906,10 @@ export const useBookletThrowPhysics = ({
 
     return () => {
       isDisposed = true;
+      registerJumpTriggerRef.current?.(null);
       gsap.ticker.remove(stepThrow);
       openTween?.kill();
+      jumpTween?.kill();
       onRightEdgeChangeRef.current?.(Infinity);
       group.visible = false;
       group.scale.setScalar(BOOKLET_TABLE_SCALE);
