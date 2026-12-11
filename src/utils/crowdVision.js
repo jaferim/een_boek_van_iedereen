@@ -52,7 +52,7 @@ export const VISION_PRESETS = {
   },
 };
 
-export const ZONE_DEBUG_COLORS = {
+const ZONE_DEBUG_COLORS = {
   red: [255, 72, 92],
   blue: [56, 200, 255],
   green: [168, 255, 62],
@@ -61,7 +61,7 @@ export const ZONE_DEBUG_COLORS = {
 /**
  * Ray-casting point-in-polygon check in normalized [0..1] coordinates.
  */
-export const pointInPolygon = (px, py, polygon) => {
+const pointInPolygon = (px, py, polygon) => {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const [xi, yi] = polygon[i];
@@ -85,6 +85,12 @@ export const buildZonePixelMasks = (
   height = WORK_HEIGHT,
 ) => {
   const masks = {};
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+  let totalZonePixels = 0;
+  let activeZoneCount = 0;
 
   for (const key of VOTE_ZONE_KEYS) {
     const polygon = zones[key] ?? DEFAULT_ZONES[key];
@@ -96,18 +102,62 @@ export const buildZonePixelMasks = (
         const nx = (x + 0.5) / width;
         if (pointInPolygon(nx, ny, polygon)) {
           indices.push(y * width + x);
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
         }
       }
     }
 
-    masks[key] = new Uint32Array(indices);
+    const maskArr = new Uint32Array(indices);
+    masks[key] = maskArr;
+    if (maskArr.length > 0) {
+      totalZonePixels += maskArr.length;
+      activeZoneCount++;
+    }
   }
+
+  const pad = 14;
+  masks._bounds =
+    maxX >= minX && maxY >= minY
+      ? {
+          minX: Math.max(2, minX - pad),
+          maxX: Math.min(width - 3, maxX + pad),
+          minY: Math.max(2, minY - pad),
+          maxY: Math.min(height - 3, maxY + pad),
+        }
+      : { minX: 2, maxX: 1, minY: 2, maxY: 1 };
+  masks._meanZonePixels =
+    activeZoneCount > 0 ? totalZonePixels / activeZoneCount : 1;
 
   return masks;
 };
 
 const LUMA_ANCHOR = 16;
 const MAX_FILL_SPAN = 140;
+const ILLUM_HIST_BINS = 56;
+const illumHistScratch = new Uint32Array(ILLUM_HIST_BINS);
+const illumGainScratch = [1, 1, 1];
+
+let visionScratch = null;
+const getVisionScratch = (pixelCount) => {
+  if (!visionScratch || visionScratch.pixelCount !== pixelCount) {
+    visionScratch = {
+      pixelCount,
+      rnPlane: new Float32Array(pixelCount),
+      gnPlane: new Float32Array(pixelCount),
+      bnPlane: new Float32Array(pixelCount),
+      ynPlane: new Float32Array(pixelCount),
+      ratioPlane: new Float32Array(pixelCount),
+      state: new Uint8Array(pixelCount),
+      enclosure: new Uint8Array(pixelCount),
+      hitMask: new Uint8Array(pixelCount),
+      bfsQueue: new Int32Array(pixelCount),
+    };
+  }
+  return visionScratch;
+};
 
 /**
  * Extracts averaged floating-point RGB and luminance (Y) reference planes
@@ -181,10 +231,10 @@ export const adaptReferenceFrame = (reference, liveImageData, rate = 0.008) => {
  * (like a bright hand dimming webcam AE) never corrupt the empty background level.
  */
 const estimateGlobalIlluminationInvGain = (data, reference, pixelCount) => {
-  const NUM_BINS = 56;
   const MIN_RATIO = 0.52;
   const BIN_WIDTH = 0.02; // covers [0.52 .. 1.64]
-  const hist = new Uint32Array(NUM_BINS);
+  const hist = illumHistScratch;
+  hist.fill(0);
   let validSamples = 0;
 
   for (let i = 0; i < pixelCount; i += 4) {
@@ -197,19 +247,22 @@ const estimateGlobalIlluminationInvGain = (data, reference, pixelCount) => {
 
     const ratio = (liveY + LUMA_ANCHOR) / (refY + LUMA_ANCHOR);
     const bin = Math.floor((ratio - MIN_RATIO) / BIN_WIDTH);
-    if (bin >= 0 && bin < NUM_BINS) {
+    if (bin >= 0 && bin < ILLUM_HIST_BINS) {
       hist[bin]++;
       validSamples++;
     }
   }
 
   if (validSamples < 120) {
-    return [1, 1, 1];
+    illumGainScratch[0] = 1;
+    illumGainScratch[1] = 1;
+    illumGainScratch[2] = 1;
+    return illumGainScratch;
   }
 
   let bestBin = -1;
   let bestScore = 0;
-  for (let b = 1; b < NUM_BINS - 1; b++) {
+  for (let b = 1; b < ILLUM_HIST_BINS - 1; b++) {
     const score = hist[b - 1] + hist[b] * 2 + hist[b + 1];
     if (score > bestScore) {
       bestScore = score;
@@ -220,7 +273,10 @@ const estimateGlobalIlluminationInvGain = (data, reference, pixelCount) => {
   const clusterCount =
     bestBin > 0 ? hist[bestBin - 1] + hist[bestBin] + hist[bestBin + 1] : 0;
   if (bestBin === -1 || clusterCount < validSamples * 0.12) {
-    return [1, 1, 1];
+    illumGainScratch[0] = 1;
+    illumGainScratch[1] = 1;
+    illumGainScratch[2] = 1;
+    return illumGainScratch;
   }
 
   const peakRatio = MIN_RATIO + (bestBin + 0.5) * BIN_WIDTH;
@@ -254,15 +310,17 @@ const estimateGlobalIlluminationInvGain = (data, reference, pixelCount) => {
   }
 
   if (sumLiveR < 50 || sumLiveG < 50 || sumLiveB < 50) {
-    return [1, 1, 1];
+    illumGainScratch[0] = 1;
+    illumGainScratch[1] = 1;
+    illumGainScratch[2] = 1;
+    return illumGainScratch;
   }
 
   const clampInv = (v) => Math.min(1.75, Math.max(0.6, v));
-  return [
-    clampInv(sumRefR / sumLiveR),
-    clampInv(sumRefG / sumLiveG),
-    clampInv(sumRefB / sumLiveB),
-  ];
+  illumGainScratch[0] = clampInv(sumRefR / sumLiveR);
+  illumGainScratch[1] = clampInv(sumRefG / sumLiveG);
+  illumGainScratch[2] = clampInv(sumRefB / sumLiveB);
+  return illumGainScratch;
 };
 
 /**
@@ -296,6 +354,7 @@ export const measureZoneOccupancy = (
   );
   const shadowMinRatio = Math.max(0.18, 0.72 - 0.58 * shadowResistance);
   const edgeStepThresh = 0.23 + 0.09 * shadowResistance;
+  const edgeStepThreshSq = edgeStepThresh * edgeStepThresh;
   const minBlobPixels = Math.max(2, config.minBlobPixels ?? 14);
   const isCountMode = config.weightingMode === "count";
 
@@ -305,31 +364,61 @@ export const measureZoneOccupancy = (
     pixelCount,
   );
 
-  const rnPlane = new Float32Array(pixelCount);
-  const gnPlane = new Float32Array(pixelCount);
-  const bnPlane = new Float32Array(pixelCount);
-  const ynPlane = new Float32Array(pixelCount);
-  const ratioPlane = new Float32Array(pixelCount);
+  const scratch = getVisionScratch(pixelCount);
+  const {
+    rnPlane,
+    gnPlane,
+    bnPlane,
+    ynPlane,
+    ratioPlane,
+    state,
+    enclosure,
+    hitMask,
+    bfsQueue,
+  } = scratch;
 
-  for (let i = 0; i < pixelCount; i++) {
-    const o = i * 4;
-    const rn = data[o] * invR;
-    const gn = data[o + 1] * invG;
-    const bn = data[o + 2] * invB;
-    const yn = 0.299 * rn + 0.587 * gn + 0.114 * bn;
-    rnPlane[i] = rn;
-    gnPlane[i] = gn;
-    bnPlane[i] = bn;
-    ynPlane[i] = yn;
-    ratioPlane[i] = (yn + LUMA_ANCHOR) / (reference.y[i] + LUMA_ANCHOR);
+  const bounds = zoneMasks?._bounds ?? {
+    minX: 2,
+    maxX: width - 3,
+    minY: 2,
+    maxY: height - 3,
+  };
+  const { minX, maxX, minY, maxY } = bounds;
+  if (maxX < minX || maxY < minY) {
+    return { red: 0, green: 0, blue: 0 };
+  }
+
+  const rMinX = Math.max(0, minX - 2);
+  const rMaxX = Math.min(width - 1, maxX + 2);
+  const rMinY = Math.max(0, minY - 2);
+  const rMaxY = Math.min(height - 1, maxY + 2);
+
+  for (let y = rMinY; y <= rMaxY; y++) {
+    const rowStart = y * width + rMinX;
+    const rowEnd = y * width + rMaxX;
+    for (let i = rowStart; i <= rowEnd; i++) {
+      const o = i * 4;
+      const rn = data[o] * invR;
+      const gn = data[o + 1] * invG;
+      const bn = data[o + 2] * invB;
+      const yn = 0.299 * rn + 0.587 * gn + 0.114 * bn;
+      rnPlane[i] = rn;
+      gnPlane[i] = gn;
+      bnPlane[i] = bn;
+      ynPlane[i] = yn;
+      ratioPlane[i] = (yn + LUMA_ANCHOR) / (reference.y[i] + LUMA_ANCHOR);
+    }
   }
 
   // state: 0 = background, 1 = darkened/interior candidate, 2 = definite foreground seed
-  const state = new Uint8Array(pixelCount);
+  state.fill(0);
+  enclosure.fill(0);
+  hitMask.fill(0);
 
-  for (let y = 2; y < height - 2; y++) {
+  const width2 = width * 2;
+  for (let y = minY; y <= maxY; y++) {
     const rowOffset = y * width;
-    for (let x = 2; x < width - 2; x++) {
+    for (let x = minX; x <= maxX; x++) {
       const idx = rowOffset + x;
       const refY = reference.y[idx];
       const yn = ynPlane[idx];
@@ -371,13 +460,12 @@ export const measureZoneOccupancy = (
       const gx1 = ratioPlane[idx + 1] - ratioPlane[idx - 1];
       const gy1 = ratioPlane[idx + width] - ratioPlane[idx - width];
       const gx2 = ratioPlane[idx + 2] - ratioPlane[idx - 2];
-      const gy2 = ratioPlane[idx + width * 2] - ratioPlane[idx - width * 2];
-      const stepJump = Math.max(
-        Math.hypot(gx1, gy1),
-        0.72 * Math.hypot(gx2, gy2),
-      );
+      const gy2 = ratioPlane[idx + width2] - ratioPlane[idx - width2];
 
-      if (stepJump > edgeStepThresh) {
+      if (
+        gx1 * gx1 + gy1 * gy1 > edgeStepThreshSq ||
+        (gx2 * gx2 + gy2 * gy2) * 0.5184 > edgeStepThreshSq
+      ) {
         state[idx] = 2;
       } else {
         state[idx] = 1;
@@ -386,13 +474,11 @@ export const measureZoneOccupancy = (
   }
 
   // Promote darkened/neutral object interiors bounded by definite seeds in >= 3 of 4 cardinal directions
-  const enclosure = new Uint8Array(pixelCount);
-
-  for (let y = 2; y < height - 2; y++) {
+  for (let y = minY; y <= maxY; y++) {
     const rowOffset = y * width;
     let seen2 = false;
     let span = 0;
-    for (let x = 2; x < width - 2; x++) {
+    for (let x = minX; x <= maxX; x++) {
       const idx = rowOffset + x;
       const s = state[idx];
       if (s === 0 || span > MAX_FILL_SPAN) {
@@ -409,7 +495,7 @@ export const measureZoneOccupancy = (
 
     seen2 = false;
     span = 0;
-    for (let x = width - 3; x >= 2; x--) {
+    for (let x = maxX; x >= minX; x--) {
       const idx = rowOffset + x;
       const s = state[idx];
       if (s === 0 || span > MAX_FILL_SPAN) {
@@ -425,10 +511,10 @@ export const measureZoneOccupancy = (
     }
   }
 
-  for (let x = 2; x < width - 2; x++) {
+  for (let x = minX; x <= maxX; x++) {
     let seen2 = false;
     let span = 0;
-    for (let y = 2; y < height - 2; y++) {
+    for (let y = minY; y <= maxY; y++) {
       const idx = y * width + x;
       const s = state[idx];
       if (s === 0 || span > MAX_FILL_SPAN) {
@@ -445,7 +531,7 @@ export const measureZoneOccupancy = (
 
     seen2 = false;
     span = 0;
-    for (let y = height - 3; y >= 2; y--) {
+    for (let y = maxY; y >= minY; y--) {
       const idx = y * width + x;
       const s = state[idx];
       if (s === 0 || span > MAX_FILL_SPAN) {
@@ -464,30 +550,19 @@ export const measureZoneOccupancy = (
   }
 
   // Also promote pixels that already reached >= 3 before the final upward pass
-  for (let i = 0; i < pixelCount; i++) {
-    if (state[i] === 1 && enclosure[i] >= 3) {
-      state[i] = 2;
+  for (let y = minY; y <= maxY; y++) {
+    const rowStart = y * width + minX;
+    const rowEnd = y * width + maxX;
+    for (let i = rowStart; i <= rowEnd; i++) {
+      if (state[i] === 1 && enclosure[i] >= 3) {
+        state[i] = 2;
+      }
     }
   }
 
   // Per-zone connected-component & interior-core filtering
-  const hitMask = new Uint8Array(pixelCount);
-  const bfsQueue = new Int32Array(pixelCount);
   const occupancies = { red: 0, green: 0, blue: 0 };
-
-  // Normalize area by the mean zone size so slight polygon width differences
-  // don't give narrower zones artificially higher vote weight for the same object size.
-  let totalZonePixels = 0;
-  let activeZoneCount = 0;
-  for (const key of VOTE_ZONE_KEYS) {
-    const len = zoneMasks[key]?.length ?? 0;
-    if (len > 0) {
-      totalZonePixels += len;
-      activeZoneCount++;
-    }
-  }
-  const meanZonePixels =
-    activeZoneCount > 0 ? totalZonePixels / activeZoneCount : 1;
+  const meanZonePixels = zoneMasks?._meanZonePixels ?? 1;
 
   for (const key of VOTE_ZONE_KEYS) {
     const indices = zoneMasks[key];

@@ -153,7 +153,7 @@ export const createAttachedOutlineMesh = (
   return outlineMesh;
 };
 
-export const configureTexture = (texture, isColorMap, repeatX = PAGE_WIDTH) => {
+const configureTexture = (texture, isColorMap, repeatX = PAGE_WIDTH) => {
   if (isColorMap) {
     texture.colorSpace = THREE.SRGBColorSpace;
   }
@@ -337,9 +337,8 @@ export const updateRugWidth = (animEntries, rugWidth) => {
 };
 
 /**
- * Builds the GSAP intro timeline scaling furniture/plants in before the book
- * drops, then popping the table and carpet into place and animating floor pencil lines.
- * Returns `{ reverse, cleanup }` so the exact timeline can play backward via `reverse()`.
+ * Eagerly compiles painterly and book scene shaders against the active camera
+ * so the first animated frame does not stall on shader compilation.
  */
 export const precompileSceneShaders = (
   gl,
@@ -356,25 +355,6 @@ export const precompileSceneShaders = (
   animEntries.forEach((entry, index) => {
     entry.mesh.visible = prevVisibility[index];
   });
-};
-
-export const createSceneIntroTimeline = (animEntries) => {
-  for (const entry of animEntries) {
-    entry.mesh.visible = true;
-    entry.mesh.scale.copy(entry.baseScale);
-  }
-
-  return {
-    reverse: ({ onReverseComplete } = {}) => {
-      onReverseComplete?.();
-    },
-    cleanup: () => {
-      for (const entry of animEntries) {
-        entry.mesh.visible = true;
-        entry.mesh.scale.copy(entry.baseScale);
-      }
-    },
-  };
 };
 
 /**

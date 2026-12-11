@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { WORK_HEIGHT, WORK_WIDTH } from "../utils/crowdVision";
 
 const ZONE_META = [
@@ -5,6 +6,26 @@ const ZONE_META = [
   { key: "blue", label: "B", stroke: "#4772e4" },
   { key: "green", label: "G", stroke: "#379e62" },
 ];
+
+const LiveHudOccupancy = ({ subscribeOccupancy, getLiveOccupancy }) => {
+  const liveOccupancy = useSyncExternalStore(
+    subscribeOccupancy,
+    getLiveOccupancy,
+  );
+  return (
+    <div className="flex items-center gap-2 font-mono">
+      {ZONE_META.map(({ key, label, stroke }) => (
+        <span key={key} className="flex items-center gap-1 text-neutral-300">
+          <span
+            className="w-1.5 h-1.5 rounded-full"
+            style={{ backgroundColor: stroke }}
+          />
+          {label}:{((liveOccupancy[key] ?? 0) * 100).toFixed(0)}%
+        </span>
+      ))}
+    </div>
+  );
+};
 
 export const CameraPreviewHud = ({
   crowdWebcam,
@@ -18,7 +39,8 @@ export const CameraPreviewHud = ({
     isTracking,
     setIsTracking,
     hasReference,
-    liveOccupancy,
+    subscribeOccupancy,
+    getLiveOccupancy,
     hudCanvasRef,
     captureEmptyReference,
   } = crowdWebcam;
@@ -110,17 +132,10 @@ export const CameraPreviewHud = ({
 
       {/* Bottom Readouts & Quick Actions */}
       <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-white/10 text-[10px]">
-        <div className="flex items-center gap-2 font-mono">
-          {ZONE_META.map(({ key, label, stroke }) => (
-            <span key={key} className="flex items-center gap-1 text-neutral-300">
-              <span
-                className="w-1.5 h-1.5 rounded-full"
-                style={{ backgroundColor: stroke }}
-              />
-              {label}:{((liveOccupancy[key] ?? 0) * 100).toFixed(0)}%
-            </span>
-          ))}
-        </div>
+        <LiveHudOccupancy
+          subscribeOccupancy={subscribeOccupancy}
+          getLiveOccupancy={getLiveOccupancy}
+        />
 
         <div className="flex items-center gap-1 shrink-0">
           {hasReference && (

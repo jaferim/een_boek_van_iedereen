@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useStoryStore from "../store/useStoryStore";
 import {
   WORK_HEIGHT,
@@ -16,8 +16,9 @@ const STORAGE_KEY = "ebvi-crowd-vision-v1";
 const ZONES_STORAGE_KEY = "ebvi-voting-zones-v1";
 const REFERENCE_STORAGE_KEY = "ebvi-crowd-reference-v1";
 const CONFIG_VERSION = 6;
-const SAMPLE_INTERVAL_MS = 55; // ~18 fps CPU sampling
+const SAMPLE_INTERVAL_MS = 75; // ~13.3 fps CPU sampling (lightweight alongside 60 fps WebGL)
 const SETTLE_DELAY_MS = 350; // Wait for trackpad/laptop lid bounce to settle after clicking Capture
+const ZERO_OCCUPANCY = { red: 0, green: 0, blue: 0 };
 const REFERENCE_FRAME_COUNT = 5;
 const IDLE_ADAPT_DELAY_MS = 3000;
 
@@ -263,16 +264,49 @@ export const useCrowdWebcam = ({
   const [cameraError, setCameraError] = useState("");
   const [cameraStatus, setCameraStatus] = useState("idle");
   const [devices, setDevices] = useState([]);
-  const [liveOccupancy, setLiveOccupancy] = useState({
-    red: 0,
-    green: 0,
-    blue: 0,
-  });
+
+  const liveOccupancyRef = useRef(ZERO_OCCUPANCY);
+  const [occupancyListeners] = useState(() => new Set());
+
+  const subscribeOccupancy = useCallback(
+    (listener) => {
+      occupancyListeners.add(listener);
+      return () => {
+        occupancyListeners.delete(listener);
+      };
+    },
+    [occupancyListeners],
+  );
+
+  const getLiveOccupancy = useCallback(() => liveOccupancyRef.current, []);
+
+  const publishLiveOccupancy = useCallback(
+    (next) => {
+      const prev = liveOccupancyRef.current;
+      if (
+        Math.abs(next.red - prev.red) < 0.002 &&
+        Math.abs(next.green - prev.green) < 0.002 &&
+        Math.abs(next.blue - prev.blue) < 0.002 &&
+        (next.red !== 0 || prev.red === 0) &&
+        (next.green !== 0 || prev.green === 0) &&
+        (next.blue !== 0 || prev.blue === 0)
+      ) {
+        return;
+      }
+      liveOccupancyRef.current = next;
+      for (const listener of occupancyListeners) {
+        listener();
+      }
+    },
+    [occupancyListeners],
+  );
 
   const previewCanvasRef = useRef(null);
   const hudCanvasRef = useRef(null);
   const videoRef = useRef(null);
   const workCanvasRef = useRef(null);
+  const workCtxRef = useRef(null);
+  const debugImageDataRef = useRef(null);
   const referenceRef = useRef(initialReference);
   const pendingCaptureRef = useRef(null);
   const idleSinceRef = useRef(0);
@@ -321,10 +355,10 @@ export const useCrowdWebcam = ({
       canvas.width = WORK_WIDTH;
       canvas.height = WORK_HEIGHT;
       workCanvasRef.current = canvas;
+      workCtxRef.current = canvas.getContext("2d", { willReadFrequently: true });
     }
 
-    const canvas = workCanvasRef.current;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const ctx = workCtxRef.current;
     if (!ctx) return null;
 
     const { flipH, flipV } = settingsRef.current;
@@ -343,17 +377,20 @@ export const useCrowdWebcam = ({
     return ctx.getImageData(0, 0, WORK_WIDTH, WORK_HEIGHT);
   }, []);
 
-  const beginPostSettleCapture = useCallback((settleMs) => {
-    referenceRef.current = null;
-    smoothedRef.current = { red: 0, green: 0, blue: 0 };
-    setHasReference(false);
-    setLiveOccupancy({ red: 0, green: 0, blue: 0 });
-    useStoryStore.getState().setCrowdVotes({ red: 0, green: 0, blue: 0 });
-    pendingCaptureRef.current = {
-      readyAt: performance.now() + settleMs,
-      frames: [],
-    };
-  }, []);
+  const beginPostSettleCapture = useCallback(
+    (settleMs) => {
+      referenceRef.current = null;
+      smoothedRef.current = ZERO_OCCUPANCY;
+      setHasReference(false);
+      publishLiveOccupancy(ZERO_OCCUPANCY);
+      useStoryStore.getState().setCrowdVotes(ZERO_OCCUPANCY);
+      pendingCaptureRef.current = {
+        readyAt: performance.now() + settleMs,
+        frames: [],
+      };
+    },
+    [publishLiveOccupancy],
+  );
 
   const captureEmptyReference = useCallback(
     (delaySeconds = 0) => {
@@ -509,12 +546,25 @@ export const useCrowdWebcam = ({
     const tick = (now) => {
       rafId = requestAnimationFrame(tick);
       if (now - lastSampleTime < SAMPLE_INTERVAL_MS) return;
+
+      const previewCanvas = previewCanvasRef.current;
+      const hudCanvas = hudCanvasRef.current;
+      const showPreview = Boolean(
+        (isCalibrationOpenRef.current && previewCanvas) ||
+          (isHudOpenRef.current && hudCanvas),
+      );
+      const pending = pendingCaptureRef.current;
+      const needsCv = Boolean(isTrackingRef.current && canVoteRef.current);
+
+      // Skip expensive webcam readback & CV during non-voting animated sequences
+      // unless the preview/calibration UI is visible or capturing a baseline.
+      if (!showPreview && !pending && !needsCv) return;
+
       lastSampleTime = now;
 
       const imageData = drawVideoToWorkCanvas();
       if (!imageData) return;
 
-      const pending = pendingCaptureRef.current;
       if (pending && now >= pending.readyAt) {
         pending.frames.push(imageData);
         if (pending.frames.length >= REFERENCE_FRAME_COUNT) {
@@ -522,18 +572,12 @@ export const useCrowdWebcam = ({
           referenceRef.current = captured;
           saveSavedReference(captured);
           pendingCaptureRef.current = null;
-          smoothedRef.current = { red: 0, green: 0, blue: 0 };
+          smoothedRef.current = ZERO_OCCUPANCY;
           setHasReference(true);
           setIsTracking(true);
-          setLiveOccupancy({ red: 0, green: 0, blue: 0 });
+          publishLiveOccupancy(ZERO_OCCUPANCY);
         }
       }
-
-      const previewCanvas = previewCanvasRef.current;
-      const hudCanvas = hudCanvasRef.current;
-      const showPreview =
-        (isCalibrationOpenRef.current && previewCanvas) ||
-        (isHudOpenRef.current && hudCanvas);
 
       const paintCanvases = (img) => {
         if (isCalibrationOpenRef.current && previewCanvas) {
@@ -551,13 +595,14 @@ export const useCrowdWebcam = ({
         return;
       }
 
-      const debugImageData = showPreview
-        ? new ImageData(
-            new Uint8ClampedArray(imageData.data),
-            WORK_WIDTH,
-            WORK_HEIGHT,
-          )
-        : null;
+      let debugImageData = null;
+      if (showPreview) {
+        if (!debugImageDataRef.current) {
+          debugImageDataRef.current = new ImageData(WORK_WIDTH, WORK_HEIGHT);
+        }
+        debugImageData = debugImageDataRef.current;
+        debugImageData.data.set(imageData.data);
+      }
 
       const { config } = settingsRef.current;
       const raw = measureZoneOccupancy(
@@ -591,19 +636,24 @@ export const useCrowdWebcam = ({
       }
       smoothedRef.current = nextSmoothed;
 
-      if (isTrackingRef.current && canVoteRef.current) {
+      if (needsCv) {
         useStoryStore.getState().setCrowdVotes(nextSmoothed, config);
       }
 
       if (showPreview && debugImageData) {
         paintCanvases(debugImageData);
-        setLiveOccupancy(nextSmoothed);
+        publishLiveOccupancy(nextSmoothed);
       }
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [cameraNeeded, drawVideoToWorkCanvas, setIsTracking]);
+  }, [
+    cameraNeeded,
+    drawVideoToWorkCanvas,
+    publishLiveOccupancy,
+    setIsTracking,
+  ]);
 
   const updateZonePoint = useCallback((zoneKey, pointIndex, nx, ny) => {
     const clampedX = Math.min(1, Math.max(0, nx));
@@ -686,34 +736,59 @@ export const useCrowdWebcam = ({
     referenceRef.current = null;
     saveSavedReference(null);
     pendingCaptureRef.current = null;
-    smoothedRef.current = { red: 0, green: 0, blue: 0 };
+    smoothedRef.current = ZERO_OCCUPANCY;
     setHasReference(false);
     setIsTracking(false);
-    setLiveOccupancy({ red: 0, green: 0, blue: 0 });
-    useStoryStore.getState().setCrowdVotes({ red: 0, green: 0, blue: 0 });
-  }, [setIsTracking]);
+    publishLiveOccupancy(ZERO_OCCUPANCY);
+    useStoryStore.getState().setCrowdVotes(ZERO_OCCUPANCY);
+  }, [publishLiveOccupancy, setIsTracking]);
 
-  return {
-    settings,
-    devices,
-    cameraStatus,
-    cameraError,
-    isTracking,
-    setIsTracking,
-    hasReference,
-    captureCountdown,
-    liveOccupancy,
-    previewCanvasRef,
-    hudCanvasRef,
-    captureEmptyReference,
-    clearReference,
-    updateZonePoint,
-    resetZones,
-    applyPreset,
-    resetPresetConfig,
-    updateConfig,
-    setDeviceId,
-    toggleFlipH,
-    toggleFlipV,
-  };
+  return useMemo(
+    () => ({
+      settings,
+      devices,
+      cameraStatus,
+      cameraError,
+      isTracking,
+      setIsTracking,
+      hasReference,
+      captureCountdown,
+      subscribeOccupancy,
+      getLiveOccupancy,
+      previewCanvasRef,
+      hudCanvasRef,
+      captureEmptyReference,
+      clearReference,
+      updateZonePoint,
+      resetZones,
+      applyPreset,
+      resetPresetConfig,
+      updateConfig,
+      setDeviceId,
+      toggleFlipH,
+      toggleFlipV,
+    }),
+    [
+      settings,
+      devices,
+      cameraStatus,
+      cameraError,
+      isTracking,
+      setIsTracking,
+      hasReference,
+      captureCountdown,
+      subscribeOccupancy,
+      getLiveOccupancy,
+      captureEmptyReference,
+      clearReference,
+      updateZonePoint,
+      resetZones,
+      applyPreset,
+      resetPresetConfig,
+      updateConfig,
+      setDeviceId,
+      toggleFlipH,
+      toggleFlipV,
+    ],
+  );
 };

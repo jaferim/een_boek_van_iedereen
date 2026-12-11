@@ -13,30 +13,29 @@ const PAINTERLY_RAMP_POSITIONS = [0.0, 0.045, 0.1, 0.34, 0.5, 0.66];
 const makePainterlyRamp = (hexColors) =>
   PAINTERLY_RAMP_POSITIONS.map((pos, index) => ({
     pos,
-    color: hexColors[index],
+    color: hexColors[Math.min(index, hexColors.length - 1)],
   }));
 
 export const PURPLE_PAINTERLY_RAMP = makePainterlyRamp([
-  "#4b2466",
-  "#67318c",
-  "#813dae",
-  "#9755c3",
-  "#b081cf",
-  "#c5a3dc",
+  "#522b87",
+  "#6637a6",
+  "#7742bc",
+  "#844bc9",
+  "#a36ce0",
+  "#bd95ed",
 ]);
 
 export const PAINTERLY_MATERIAL_RAMPS = {
   "Material-Purple": PURPLE_PAINTERLY_RAMP,
   "Material-Green": makePainterlyRamp([
-    "#233b2f",
-    "#355444",
-    "#476a59",
-    "#597869",
-    "#698778",
-    "#7a9788",
+    "#26563f",
+    "#2e664b",
+    "#337153",
+    "#387a5a",
+    "#62bc8f",
+    "#77e2ad",
   ]),
   "Material-Blue": makePainterlyRamp([
-    "#203f6a",
     "#335483",
     "#456896",
     "#5878a1",
@@ -44,15 +43,14 @@ export const PAINTERLY_MATERIAL_RAMPS = {
     "#7e98b7",
   ]),
   "Material-Yellow": makePainterlyRamp([
-    "#4c3e19",
-    "#655526",
-    "#7e6c37",
-    "#907e4c",
-    "#9e8e60",
-    "#aca076",
+    "#a8323a",
+    "#c43c45",
+    "#d9434e",
+    "#e94954",
+    "#f48287",
+    "#f7aaad",
   ]),
   "Material-Red": makePainterlyRamp([
-    "#8d141c",
     "#c81d28",
     "#e33b46",
     "#e96770",
@@ -142,8 +140,10 @@ export const createPainterlySceneMaterial = ({
     fog: false,
   });
 
-  const rampColors = Array.from({ length: 6 }, (_, i) =>
-    new THREE.Color((rampStops[i] ?? rampStops[rampStops.length - 1]).color),
+  const rampColors = Array.from(
+    { length: 6 },
+    (_, i) =>
+      new THREE.Color((rampStops[i] ?? rampStops[rampStops.length - 1]).color),
   );
   const rampPositions = Array.from(
     { length: 6 },
@@ -487,7 +487,14 @@ export const setPainterlyGaborMap = (
   if (domainSize) uniforms.uGaborDomainSize.value.copy(domainSize);
 };
 
-const renderFullscreenBakeQuad = (gl, width, height, type, fragmentShader, uniforms) => {
+const renderFullscreenBakeQuad = (
+  gl,
+  width,
+  height,
+  type,
+  fragmentShader,
+  uniforms,
+) => {
   const target = new THREE.WebGLRenderTarget(width, height, {
     type,
     format: THREE.RGBAFormat,
@@ -547,7 +554,7 @@ export const bakeSceneShaderMaps = (gl) => {
     gl.capabilities.isWebGL2 &&
     Boolean(
       gl.extensions.has("EXT_color_buffer_float") ||
-        gl.extensions.has("EXT_color_buffer_half_float"),
+      gl.extensions.has("EXT_color_buffer_half_float"),
     );
 
   const targetsToDispose = [];
@@ -556,7 +563,12 @@ export const bakeSceneShaderMaps = (gl) => {
 
   if (canBakeHalfFloat) {
     const gaborRad = (128.0 * Math.PI) / 180.0;
-    const makeGaborBakeConfig = (gaborScale, gaborFrequency, minVal, spanVal) => {
+    const makeGaborBakeConfig = (
+      gaborScale,
+      gaborFrequency,
+      minVal,
+      spanVal,
+    ) => {
       const domainMin = new THREE.Vector2(minVal, minVal);
       const domainSize = new THREE.Vector2(spanVal, spanVal);
       const waveVec = new THREE.Vector2(
@@ -617,9 +629,9 @@ export const updateMaterialColor = (material, color) => {
  * bands, hand-drawn cross-hatch shadow strokes, and internal contour ink lines.
  */
 export const createToonCloudMaterial = ({
-  highlightColor = "#f3e3f6",
-  midColor = "#d8b8de",
-  shadowColor = "#a97cb3",
+  highlightColor = "#ece2f7",
+  midColor = "#cab6e3",
+  shadowColor = "#9879bf",
   inkColor = "#4a2e42",
 } = {}) => {
   const material = new THREE.MeshStandardMaterial({

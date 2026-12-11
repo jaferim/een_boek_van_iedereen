@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { WORK_HEIGHT, WORK_WIDTH } from "../utils/crowdVision";
 import useStoryStore from "../store/useStoryStore";
 
@@ -7,6 +7,61 @@ const ZONE_META = [
   { key: "blue", label: "Blue Zone", stroke: "#4772e4", fill: "rgba(71,114,228,0.14)" },
   { key: "green", label: "Green Zone", stroke: "#379e62", fill: "rgba(55,158,98,0.14)" },
 ];
+
+const LiveTelemetryGrid = ({
+  subscribeOccupancy,
+  getLiveOccupancy,
+  isCount,
+  storeVotes,
+  crowdOccupancy,
+}) => {
+  const liveOccupancy = useSyncExternalStore(
+    subscribeOccupancy,
+    getLiveOccupancy,
+  );
+  const hasActiveVoters =
+    crowdOccupancy.red + crowdOccupancy.green + crowdOccupancy.blue > 0;
+
+  return (
+    <div className="grid grid-cols-3 gap-3">
+      {ZONE_META.map(({ key, label, stroke }) => {
+        const rawVal = liveOccupancy[key] ?? 0;
+        const rawLabel = isCount
+          ? `${(rawVal * 10).toFixed(1)} obj`
+          : `Area ${(rawVal * 100).toFixed(1)}%`;
+        const barPct = hasActiveVoters ? (storeVotes[key] ?? 0).toFixed(0) : "0";
+        return (
+          <div
+            key={key}
+            className="bg-white/5 border border-white/10 rounded-xl p-3"
+          >
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-semibold flex items-center gap-1.5">
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full"
+                  style={{ backgroundColor: stroke }}
+                />
+                {label}
+              </span>
+              <span className="text-neutral-400">
+                {rawLabel} → Bar {barPct}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+              <div
+                className="h-full transition-all duration-75"
+                style={{
+                  width: `${Math.min(100, rawVal * 100)}%`,
+                  backgroundColor: stroke,
+                }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 export const CalibrationOverlay = ({ crowdWebcam, onClose }) => {
   const {
@@ -18,7 +73,8 @@ export const CalibrationOverlay = ({ crowdWebcam, onClose }) => {
     setIsTracking,
     hasReference,
     captureCountdown,
-    liveOccupancy,
+    subscribeOccupancy,
+    getLiveOccupancy,
     previewCanvasRef,
     captureEmptyReference,
     clearReference,
@@ -208,51 +264,13 @@ export const CalibrationOverlay = ({ crowdWebcam, onClose }) => {
           </div>
 
           {/* Live Telemetry Readouts */}
-          <div className="grid grid-cols-3 gap-3">
-            {ZONE_META.map(({ key, label, stroke }) => {
-              const isCount = settings.config.weightingMode === "count";
-              const rawVal = liveOccupancy[key] ?? 0;
-              const rawLabel = isCount
-                ? `${(rawVal * 10).toFixed(1)} obj`
-                : `Area ${(rawVal * 100).toFixed(1)}%`;
-              const hasActiveVoters =
-                crowdOccupancy.red +
-                  crowdOccupancy.green +
-                  crowdOccupancy.blue >
-                0;
-              const barPct = hasActiveVoters
-                ? (storeVotes[key] ?? 0).toFixed(0)
-                : "0";
-              return (
-                <div
-                  key={key}
-                  className="bg-white/5 border border-white/10 rounded-xl p-3"
-                >
-                  <div className="flex items-center justify-between text-xs mb-1.5">
-                    <span className="font-semibold flex items-center gap-1.5">
-                      <span
-                        className="inline-block w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: stroke }}
-                      />
-                      {label}
-                    </span>
-                    <span className="text-neutral-400">
-                      {rawLabel} → Bar {barPct}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className="h-full transition-all duration-75"
-                      style={{
-                        width: `${Math.min(100, rawVal * 100)}%`,
-                        backgroundColor: stroke,
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <LiveTelemetryGrid
+            subscribeOccupancy={subscribeOccupancy}
+            getLiveOccupancy={getLiveOccupancy}
+            isCount={settings.config.weightingMode === "count"}
+            storeVotes={storeVotes}
+            crowdOccupancy={crowdOccupancy}
+          />
         </div>
 
         {/* Right: Controls Sidebar */}

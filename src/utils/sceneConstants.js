@@ -27,29 +27,25 @@ export const COVER_TEXTURE_PATHS = {
 };
 export const BOOK_FRONT_TEXTURE_PATH = "/book/front.png";
 
-export const PAGE_COLOR = "#FAF6F0";
+const PAGE_COLOR = "#FAF6F0";
 export const COVER_COLOR = PAGE_COLOR;
 export const OUTLINE_COLOR = "#faf6f0";
 export const PAPER_SHEET_COLOR = PAGE_COLOR;
 
 // Default base colors for materials in public/book_scene_advanced.glb (excluding the book)
 export const SCENE_BASE_COLORS = {
-  "Material-Purple": "#a655c3",
-  "Material-Green": "#336e51",
+  "Material-Purple": "#844bc9",
+  "Material-Green": "#387a5a",
   "Material-Blue": "#426ba1",
-  "Material-Yellow": "#e96770",
+  "Material-Yellow": "#e94954",
   "Material-Red": "#e2aa32",
-  Rug: "#c286af",
+  Rug: "#f297d5",
 };
 
 export const BOOK_TABLE_SCALE = 0.25;
 export const BOOKLET_TABLE_SCALE = BOOK_TABLE_SCALE * 0.78;
 export const TABLE_CENTER_XZ = [-0.015, -0.21];
 export const TABLE_TOP_Y = 0.4302;
-export const FLOOR_PENCIL_CENTER_XZ = new THREE.Vector2(
-  TABLE_CENTER_XZ[0],
-  TABLE_CENTER_XZ[1],
-);
 export const COVER_OUTLINE_BASE = new THREE.Vector3(0.008, 0.008, 0.004);
 export const SCENE_OUTLINE_BASE = new THREE.Vector3(0.006, 0.006, 0.006);
 export const BOOK_POSITION = [
@@ -58,7 +54,6 @@ export const BOOK_POSITION = [
   TABLE_CENTER_XZ[1],
 ];
 export const BOOK_ROTATION_Z = 0.72;
-export const CAMERA_OVERHEAD_HEIGHT = 2.75 - TABLE_TOP_Y;
 export const CAMERA_TARGET = [
   TABLE_CENTER_XZ[0],
   TABLE_TOP_Y,
@@ -66,8 +61,8 @@ export const CAMERA_TARGET = [
 ];
 export const CAMERA_OVERHEAD_TARGET = [0.1549, -0.4236, 0.3285];
 export const DEFAULT_CAMERA_POSITION = [2.6443, 2.75, 2.0301];
-export const CAMERA_CLOSE_HEIGHT = 0.32;
-export const CAMERA_CLOSE_TILT = 0.0001;
+const CAMERA_CLOSE_HEIGHT = 0.32;
+const CAMERA_CLOSE_TILT = 0.0001;
 export const CAMERA_CLOSE_VECTOR = new THREE.Vector3(
   TABLE_CENTER_XZ[0] + Math.sin(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,
   TABLE_TOP_Y + CAMERA_CLOSE_HEIGHT,
@@ -92,8 +87,8 @@ export const CAMERA_REVERSE_DURATION = 3.8;
 export const BOOKLET_FADE_DELAY = REVERSE_ZOOM_DELAY + CAMERA_REVERSE_DURATION;
 export const BOOKLET_FADE_DURATION = 1.0;
 
-export const DEFAULT_ENDING_VIDEO = "/mp4/blue_knight.mp4";
-export const CHARACTER_ENDING_VIDEOS = {
+const DEFAULT_ENDING_VIDEO = "/mp4/blue_knight.mp4";
+const CHARACTER_ENDING_VIDEOS = {
   "een ridder": "/mp4/blue_knight.mp4",
   "een draak": "/mp4/blue_knight.mp4",
   "een heks": "/mp4/blue_knight.mp4",

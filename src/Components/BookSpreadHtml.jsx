@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { memo, useId, useMemo, useRef } from "react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import LineDivider from "./svgs/misc/LineDivider";
@@ -226,25 +226,7 @@ const VoteChoiceFeedback = ({
   );
 };
 
-export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
-  const voteFeedback = useStoryStore((state) => state.voteFeedback);
-  const commitSelectedOption = useStoryStore(
-    (state) => state.commitSelectedOption,
-  );
-  const prepareNextRightRound = useStoryStore(
-    (state) => state.prepareNextRightRound,
-  );
-  const completeVoteTransition = useStoryStore(
-    (state) => state.completeVoteTransition,
-  );
-  const rightRowIndex = useStoryStore((state) => state.rightRowIndex);
-  const hasRightRow = rightRowIndex >= 0 && rightRowIndex < storyData.length;
-  const activeShape = hasRightRow ? storyData[rightRowIndex]?.shape : null;
-  const progressShapeClass = SHAPE_PROGRESS_TOP_CLASS[activeShape] ?? "";
-  const columnOptionIndices = useStoryStore(
-    (state) => state.columnOptionIndices,
-  );
-  const votes = useStoryStore((state) => state.votes);
+const LeftBookSpread = memo(({ sharedStyle, isFadingOut }) => {
   const isWhoFilled = useStoryStore(
     (state) => state.rowStates[0] === "filled-in",
   );
@@ -264,44 +246,56 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
     whereOptionIndex,
   );
 
-  const sharedStyle = {
-    width: "790px",
-    height: "1118px",
-    opacity,
-    pointerEvents: "none",
-  };
-
-  if (side === "left") {
-    return (
-      <article
-        style={sharedStyle}
-        className={`left-page-container ${isFadingOut ? "book-spread-fade-out" : "book-spread-fade-in"}`}
-      >
-        <header className="annotation-wrapper">
-          <LineDivider strokeColor={"stroke-gray"} />
-          <h1 className="book-annotation capitalize">{storyTitle}</h1>
-          <LineDivider strokeColor={"stroke-gray"} />
-        </header>
-        <article className="w-full min-w-0 h-3/4 flex flex-col gap-6">
-          {storyData.map(({ type, shape, chosenIconSize, options }, index) => (
-            <PageRow
-              key={type}
-              index={index}
-              options={options}
-              type={type}
-              shape={shape}
-              iconSize={chosenIconSize}
-            />
-          ))}
-        </article>
-        <footer className="annotation-wrapper">
-          <h2 className="book-annotation">Een Boek voor iedereen</h2>
-          <LineDivider strokeColor={"stroke-gray"} />
-          <h2 className="book-annotation">128</h2>
-        </footer>
+  return (
+    <article
+      style={sharedStyle}
+      className={`left-page-container ${isFadingOut ? "book-spread-fade-out" : "book-spread-fade-in"}`}
+    >
+      <header className="annotation-wrapper">
+        <LineDivider strokeColor={"stroke-gray"} />
+        <h1 className="book-annotation capitalize">{storyTitle}</h1>
+        <LineDivider strokeColor={"stroke-gray"} />
+      </header>
+      <article className="w-full min-w-0 h-3/4 flex flex-col gap-6">
+        {storyData.map(({ type, shape, chosenIconSize, options }, index) => (
+          <PageRow
+            key={type}
+            index={index}
+            options={options}
+            type={type}
+            shape={shape}
+            iconSize={chosenIconSize}
+          />
+        ))}
       </article>
-    );
-  }
+      <footer className="annotation-wrapper">
+        <h2 className="book-annotation">Een Boek voor iedereen</h2>
+        <LineDivider strokeColor={"stroke-gray"} />
+        <h2 className="book-annotation">128</h2>
+      </footer>
+    </article>
+  );
+});
+
+const RightBookSpread = memo(({ sharedStyle, isFadingOut }) => {
+  const voteFeedback = useStoryStore((state) => state.voteFeedback);
+  const commitSelectedOption = useStoryStore(
+    (state) => state.commitSelectedOption,
+  );
+  const prepareNextRightRound = useStoryStore(
+    (state) => state.prepareNextRightRound,
+  );
+  const completeVoteTransition = useStoryStore(
+    (state) => state.completeVoteTransition,
+  );
+  const rightRowIndex = useStoryStore((state) => state.rightRowIndex);
+  const hasRightRow = rightRowIndex >= 0 && rightRowIndex < storyData.length;
+  const activeShape = hasRightRow ? storyData[rightRowIndex]?.shape : null;
+  const progressShapeClass = SHAPE_PROGRESS_TOP_CLASS[activeShape] ?? "";
+  const columnOptionIndices = useStoryStore(
+    (state) => state.columnOptionIndices,
+  );
+  const votes = useStoryStore((state) => state.votes);
 
   if (!hasRightRow && !voteFeedback) {
     return null;
@@ -325,7 +319,6 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
                 : null;
             const ColumnIcon = activeOption?.progressIcon;
             const iconLabel = activeOption?.label;
-            // console.log(activeOption);
 
             return (
               <div
@@ -368,6 +361,28 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
       )}
     </div>
   );
+});
+
+export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
+  const sharedStyle = useMemo(
+    () => ({
+      width: "790px",
+      height: "1118px",
+      opacity,
+      pointerEvents: "none",
+    }),
+    [opacity],
+  );
+
+  if (side === "left") {
+    return (
+      <LeftBookSpread sharedStyle={sharedStyle} isFadingOut={isFadingOut} />
+    );
+  }
+
+  return (
+    <RightBookSpread sharedStyle={sharedStyle} isFadingOut={isFadingOut} />
+  );
 };
 
 const FLASH_COLOR_CLASSES = {
@@ -398,7 +413,6 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
   const voteFeedback = useStoryStore((state) => state.voteFeedback);
   const slotRef = useRef(null);
 
-  const isFinalStoryReveal = Boolean(voteFeedback?.isLastRound);
   const isLatestAddition = Boolean(
     voteFeedback && voteFeedback.rowIndex === index && status === "filled-in",
   );
@@ -450,19 +464,11 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
     FLASH_COLOR_CLASSES[voteFeedback?.colorKey] ?? FLASH_COLOR_CLASSES.red;
   const innerColorClass = isLatestAddition
     ? flashPalette.fill
-    : isFinalStoryReveal
-      ? "fill-text"
-      : "fill-gray-dark";
+    : "fill-gray-dark";
   const strokeColorClass = isLatestAddition
     ? flashPalette.stroke
-    : isFinalStoryReveal
-      ? "stroke-text"
-      : "stroke-gray-dark";
-  const textColorClass = isLatestAddition
-    ? flashPalette.text
-    : isFinalStoryReveal
-      ? "!text-text"
-      : "";
+    : "stroke-gray-dark";
+  const textColorClass = isLatestAddition ? flashPalette.text : "";
 
   return (
     <div className="flex flex-col gap-y-6 w-full min-w-0">
@@ -604,9 +610,9 @@ const ActiveSlot = ({
           </clipPath>
         </defs>
       </svg>
-      {type !== "where" && text && (
+      {(type === "where" || text) && (
         <p ref={textRef} className="active-row-p">
-          {text}...
+          {type === "where" ? "..." : `${text}...`}
         </p>
       )}
       <div className="flex items-center">

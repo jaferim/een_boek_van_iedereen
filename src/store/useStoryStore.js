@@ -1,11 +1,17 @@
 import { create } from "zustand";
 import storyData from "../utils/data";
+import {
+  playVoteSuccessSound,
+  preloadClockSound,
+  startClockSound,
+  stopClockSound,
+} from "../utils/soundEffects";
 
 const COUNTDOWN_SECONDS = 10;
 const INITIAL_IDLE_VOTE_PERCENT = 8.5;
 const VOTE_KEYS = ["red", "green", "blue"];
 
-export const VOTE_COLOR_MAP = {
+const VOTE_COLOR_MAP = {
   red: "var(--color-red)",
   green: "var(--color-green)",
   blue: "var(--color-blue)",
@@ -64,6 +70,7 @@ const stopCountdownTimer = () => {
     clearInterval(countdownTimerId);
     countdownTimerId = null;
   }
+  stopClockSound();
 };
 
 const ensureCountdownRunning = (set, get) => {
@@ -74,6 +81,7 @@ const ensureCountdownRunning = (set, get) => {
     countdown: COUNTDOWN_SECONDS,
     isCountingDown: true,
   });
+  startClockSound();
 
   countdownTimerId = setInterval(() => {
     const current = get();
@@ -129,6 +137,7 @@ export const useStoryStore = create((set, get) => ({
       });
       return;
     }
+    preloadClockSound();
     set({ isVotingEnabled: true });
   },
 
@@ -174,10 +183,24 @@ export const useStoryStore = create((set, get) => ({
     };
 
     const leaders = getLeadingColorKeys(nextVotes);
+    const nextHoveredColor = VOTE_COLOR_MAP[leaders[0]];
+    if (
+      state.hoveredColor === nextHoveredColor &&
+      Math.abs(state.votes.red - nextVotes.red) < 0.4 &&
+      Math.abs(state.votes.green - nextVotes.green) < 0.4 &&
+      Math.abs(state.votes.blue - nextVotes.blue) < 0.4 &&
+      Math.abs(state.crowdOccupancy.red - active.red) < 0.004 &&
+      Math.abs(state.crowdOccupancy.green - active.green) < 0.004 &&
+      Math.abs(state.crowdOccupancy.blue - active.blue) < 0.004
+    ) {
+      ensureCountdownRunning(set, get);
+      return;
+    }
+
     set({
       votes: nextVotes,
       crowdOccupancy: active,
-      hoveredColor: VOTE_COLOR_MAP[leaders[0]],
+      hoveredColor: nextHoveredColor,
     });
 
     ensureCountdownRunning(set, get);
@@ -185,6 +208,7 @@ export const useStoryStore = create((set, get) => ({
 
   voteColor: (color) => {
     stopCountdownTimer();
+    let didVoteSucceed = false;
     set((state) => {
       if (!state.isVotingEnabled || state.voteFeedback) {
         return {
@@ -212,6 +236,7 @@ export const useStoryStore = create((set, get) => ({
         ? state.columnOptionIndices[matchingKey]
         : pickRandomMatchingOptionIndex(options, color);
       const isLastRound = activeIdx >= storyData.length - 1;
+      didVoteSucceed = true;
 
       return {
         countdown: COUNTDOWN_SECONDS,
@@ -229,6 +254,10 @@ export const useStoryStore = create((set, get) => ({
         },
       };
     });
+
+    if (didVoteSucceed) {
+      playVoteSuccessSound();
+    }
   },
 
   commitSelectedOption: (feedbackId) => {

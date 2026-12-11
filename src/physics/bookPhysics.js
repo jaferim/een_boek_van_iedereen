@@ -60,7 +60,7 @@ const BOOK_DROP_INIT_TILT = new THREE.Quaternion().setFromEuler(
   new THREE.Euler(0.09, 0, -0.07, "XYZ"),
 );
 
-export const setCameraPose = (camera, controls, positionVec, targetVec) => {
+const setCameraPose = (camera, controls, positionVec, targetVec) => {
   camera.position.copy(positionVec);
   if (controls) {
     controls.target.copy(targetVec);
@@ -174,8 +174,9 @@ export const useBookDropPhysics = ({
       }
     };
 
-    const camStartOffset =
-      CAMERA_OVERHEAD_VECTOR.clone().sub(CAMERA_OVERHEAD_TARGET_VECTOR);
+    const camStartOffset = CAMERA_OVERHEAD_VECTOR.clone().sub(
+      CAMERA_OVERHEAD_TARGET_VECTOR,
+    );
     const camCloseOffset =
       CAMERA_CLOSE_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
     let camStartDist = Math.max(0.05, camStartOffset.length());
@@ -277,7 +278,11 @@ export const useBookDropPhysics = ({
           const dist =
             camStartDist * Math.pow(camCloseDist / camStartDist, camProxy.t);
           // Spherical direction interpolation rotates azimuth smoothly to BOOK_ROTATION_Z in sync with zoom
-          const polar = THREE.MathUtils.lerp(startPolar, closePolar, camProxy.t);
+          const polar = THREE.MathUtils.lerp(
+            startPolar,
+            closePolar,
+            camProxy.t,
+          );
           const azimuth = startAzimuth + deltaAzimuth * camProxy.t;
           const sinPolar = Math.sin(polar);
           camCurrDir.set(
@@ -288,9 +293,7 @@ export const useBookDropPhysics = ({
           camCurrTarget
             .copy(CAMERA_OVERHEAD_TARGET_VECTOR)
             .lerp(CAMERA_TARGET_VECTOR, camProxy.t);
-          camera.position
-            .copy(camCurrTarget)
-            .addScaledVector(camCurrDir, dist);
+          camera.position.copy(camCurrTarget).addScaledVector(camCurrDir, dist);
           if (controls) {
             controls.target.copy(camCurrTarget);
             controls.update();
@@ -445,8 +448,9 @@ export const useBookDropPhysics = ({
 
     const revCloseOffset =
       CAMERA_CLOSE_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
-    const revOverheadOffset =
-      CAMERA_OVERHEAD_VECTOR.clone().sub(CAMERA_OVERHEAD_TARGET_VECTOR);
+    const revOverheadOffset = CAMERA_OVERHEAD_VECTOR.clone().sub(
+      CAMERA_OVERHEAD_TARGET_VECTOR,
+    );
     const revStartDist = Math.max(0.05, revCloseOffset.length());
     const revEndDist = Math.max(0.05, revOverheadOffset.length());
     const revStartDir = revCloseOffset.clone().divideScalar(revStartDist);
@@ -635,10 +639,7 @@ export const useBookDropPhysics = ({
           camera.lookAt(revCurrTarget);
         }
         invalidate();
-        if (
-          !reenteredBeginning &&
-          callbacksRef.current.onBeginningReenter
-        ) {
+        if (!reenteredBeginning && callbacksRef.current.onBeginningReenter) {
           revForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
           revToSvgPlane.copy(SVG_PLANE_POS).sub(camera.position);
           if (revToSvgPlane.dot(revForward) > 0.05) {
@@ -838,7 +839,9 @@ export const useBookletThrowPhysics = ({
           if (isDisposed || !groupRef.current) return;
           groupRef.current.position.y =
             startY + BOOKLET_EXIT_LIFT * jumpProxy.t;
-          groupRef.current.quaternion.copy(startQuat).slerp(endQuat, jumpProxy.t);
+          groupRef.current.quaternion
+            .copy(startQuat)
+            .slerp(endQuat, jumpProxy.t);
           invalidate();
         },
         onComplete: () => {
