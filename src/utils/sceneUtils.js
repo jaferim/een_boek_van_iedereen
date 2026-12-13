@@ -329,32 +329,18 @@ export const markTextureNeedsUpdate = (texture) => {
   texture.needsUpdate = true;
 };
 
-export const updateRugWidth = (animEntries, rugWidth) => {
-  const rugEntry = animEntries?.find((e) => e.objectName === "Rug");
-  if (!rugEntry || !Number.isFinite(rugWidth)) return;
-  rugEntry.baseScale.set(rugWidth, 1, rugWidth);
-  rugEntry.mesh.scale.set(rugWidth, 1, rugWidth);
+export const updateRugWidth = (rugMesh, rugWidth) => {
+  if (!rugMesh || !Number.isFinite(rugWidth)) return;
+  rugMesh.scale.set(rugWidth, 1, rugWidth);
 };
 
 /**
  * Eagerly compiles painterly and book scene shaders against the active camera
  * so the first animated frame does not stall on shader compilation.
  */
-export const precompileSceneShaders = (
-  gl,
-  r3fScene,
-  camera,
-  animEntries,
-) => {
-  if (!gl || !r3fScene || !camera || !animEntries?.length) return;
-  const prevVisibility = animEntries.map((entry) => entry.mesh.visible);
-  for (const entry of animEntries) {
-    entry.mesh.visible = true;
-  }
+export const precompileSceneShaders = (gl, r3fScene, camera) => {
+  if (!gl || !r3fScene || !camera) return;
   gl.compile(r3fScene, camera);
-  animEntries.forEach((entry, index) => {
-    entry.mesh.visible = prevVisibility[index];
-  });
 };
 
 /**

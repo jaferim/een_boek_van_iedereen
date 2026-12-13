@@ -408,6 +408,9 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
   const status = useStoryStore(
     (state) => state.rowStates[index] ?? "incomplete",
   );
+  const isAfterActive = useStoryStore(
+    (state) => index > 0 && state.rowStates[index - 1] === "active",
+  );
   const selectedIndex = useStoryStore(
     (state) => state.selectedOptions[index] ?? 0,
   );
@@ -461,6 +464,13 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
   }
 
   const isIncomplete = status === "incomplete";
+  if (isIncomplete && isAfterActive) {
+    return (
+      <div className="w-full min-w-0 pt-9">
+        <LineDivider strokeColor={"stroke-gray-dark"} />
+      </div>
+    );
+  }
   const flashPalette =
     FLASH_COLOR_CLASSES[voteFeedback?.colorKey] ?? FLASH_COLOR_CLASSES.red;
   const innerColorClass = isLatestAddition

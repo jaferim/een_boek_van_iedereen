@@ -715,7 +715,7 @@ const BookSceneEnvironment = memo(
     painterlyEntries,
     wavePhaseUniform,
     rugMaterial,
-    animEntries,
+    rugNode,
     disposableMaterials,
     disposableGeometries,
   } = useMemo(() => {
@@ -727,7 +727,7 @@ const BookSceneEnvironment = memo(
     const entries = [];
     const painterlyMats = [];
     let rugMatRef = null;
-    const animatedObjects = [];
+    let rugNodeRef = null;
     const extraMaterials = [];
     const extraGeometries = [];
     const bboxSize = new THREE.Vector3();
@@ -754,14 +754,12 @@ const BookSceneEnvironment = memo(
         node.position.y -= 0.089;
       }
 
-      let isSceneObject = false;
       node.traverse((obj) => {
         if (!obj.isMesh) return;
         obj.raycast = noopRaycast;
 
         const matName = obj.material?.name;
         if (matName === "Material" || matName === "Outline_White") {
-          isSceneObject = true;
           obj.castShadow = false;
           obj.receiveShadow = false;
           if (objectName === "Rug") {
@@ -793,8 +791,8 @@ const BookSceneEnvironment = memo(
           return;
         }
 
-        isSceneObject = true;
         if (objectName === "Rug") {
+          rugNodeRef = node;
           obj.castShadow = false;
           obj.receiveShadow = true;
           const rugMat = new THREE.MeshStandardMaterial({
@@ -862,14 +860,6 @@ const BookSceneEnvironment = memo(
         extraGeometries.push(shadowCatcherGeo);
         extraMaterials.push(shadowCatcherMat);
       }
-
-      if (isSceneObject || node.isMesh || node.children.length > 0) {
-        animatedObjects.push({
-          mesh: node,
-          objectName,
-          baseScale: node.scale.clone(),
-        });
-      }
     }
 
     return {
@@ -878,7 +868,7 @@ const BookSceneEnvironment = memo(
       painterlyEntries: painterlyMats,
       wavePhaseUniform: sharedWavePhaseUniform,
       rugMaterial: rugMatRef,
-      animEntries: animatedObjects,
+      rugNode: rugNodeRef,
       disposableMaterials: extraMaterials,
       disposableGeometries: extraGeometries,
     };
@@ -902,7 +892,7 @@ const BookSceneEnvironment = memo(
         }
       }
     }
-    precompileSceneShaders(gl, r3fScene, camera, animEntries);
+    precompileSceneShaders(gl, r3fScene, camera);
     refreshShadowMap(gl);
     invalidate();
     return () => {
@@ -911,7 +901,7 @@ const BookSceneEnvironment = memo(
       }
       bakedMaps?.dispose();
     };
-  }, [animEntries, camera, gl, invalidate, painterlyEntries, r3fScene, sceneObject]);
+  }, [camera, gl, invalidate, painterlyEntries, r3fScene, sceneObject]);
 
   useLayoutEffect(() => {
     refreshShadowMap(gl);
@@ -930,14 +920,19 @@ const BookSceneEnvironment = memo(
   }, [disposableGeometries, disposableMaterials]);
 
   useEffect(() => {
-    updateRugWidth(animEntries, rugWidth);
-  }, [animEntries, rugWidth]);
+    updateRugWidth(rugNode, rugWidth);
+  }, [rugNode, rugWidth]);
 
   useGSAP(
     () => {
-      if (!started || painterlyEntries.length === 0) return undefined;
+      if (
+        !started ||
+        (isAnimComplete && !reversing && !isOrbitActive) ||
+        painterlyEntries.length === 0
+      ) {
+        return undefined;
+      }
       const waveProxy = { phase: wavePhaseUniform.value };
-      let lastInvalidateAt = 0;
       const tween = gsap.to(waveProxy, {
         phase: waveProxy.phase + Math.PI * 2,
         duration: 400,
@@ -945,11 +940,6 @@ const BookSceneEnvironment = memo(
         ease: "none",
         onUpdate: () => {
           wavePhaseUniform.value = waveProxy.phase;
-          if (isAnimComplete && !reversing && !isOrbitActive) {
-            const now = performance.now();
-            if (now - lastInvalidateAt < 50) return;
-            lastInvalidateAt = now;
-          }
           invalidate();
         },
       });
@@ -986,7 +976,6 @@ const BookSceneEnvironment = memo(
         material,
         baseColor,
         PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP,
-        SCENE_BASE_COLORS[matName],
       );
     }
     invalidate();
@@ -1014,7 +1003,6 @@ const BookSceneEnvironment = memo(
             material,
             hex,
             PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP,
-            SCENE_BASE_COLORS[matName],
           );
         }
         invalidate();
@@ -2135,9 +2123,7 @@ const App = () => {
         <SceneController
           sceneThreeRef={sceneThreeRef}
           shadowAnimated={
-            (params.isIntroStarted && !params.isAnimComplete) ||
-            isReversing ||
-            (!params.isIntroStarted && params.replayKey > 0)
+            (params.isIntroStarted && !params.isAnimComplete) || isReversing
           }
           shadowTriggerKey={
             params.manualOpenKey +

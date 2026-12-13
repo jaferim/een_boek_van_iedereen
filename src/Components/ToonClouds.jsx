@@ -153,19 +153,6 @@ export const ToonClouds = memo(
     const { invalidate } = useThree();
     const rootRef = useRef(null);
     const elapsedRef = useRef(0);
-    const floatModeRef = useRef({
-      isAnimComplete,
-      reversing,
-      isOrbitActive,
-    });
-
-    useEffect(() => {
-      floatModeRef.current = {
-        isAnimComplete,
-        reversing,
-        isOrbitActive,
-      };
-    }, [isAnimComplete, reversing, isOrbitActive]);
 
     const { geometry, cloudMaterial, outlineMaterial } = useMemo(() => {
       const geo = buildUnitedCloudsGeometry();
@@ -203,21 +190,9 @@ export const ToonClouds = memo(
       };
     }, [geometry, cloudMaterial, outlineMaterial]);
 
+    // Gentle collective floating bob when clouds are in view; pause while settled close-up
     useEffect(() => {
-      const root = rootRef.current;
-      if (!root) return;
-      root.visible = true;
-      for (const mat of [cloudMaterial, outlineMaterial]) {
-        mat.opacity = 1;
-        mat.transparent = false;
-        mat.depthWrite = true;
-      }
-      invalidate();
-    }, [cloudMaterial, outlineMaterial, invalidate]);
-
-    // Gentle collective floating bob (keep elapsed persistent across state transitions)
-    useEffect(() => {
-      let lastInvalidateAt = 0;
+      if (isAnimComplete && !reversing && !isOrbitActive) return undefined;
 
       const tick = (_time, deltaMs) => {
         const root = rootRef.current;
@@ -225,13 +200,6 @@ export const ToonClouds = memo(
         const dt = Math.min((deltaMs || 16.67) / 1000, 0.05);
         elapsedRef.current += dt;
         root.position.y = Math.sin(elapsedRef.current * 0.42) * 0.025;
-
-        const mode = floatModeRef.current;
-        if (mode.isAnimComplete && !mode.reversing && !mode.isOrbitActive) {
-          const now = performance.now();
-          if (now - lastInvalidateAt < 50) return;
-          lastInvalidateAt = now;
-        }
         invalidate();
       };
 
@@ -239,7 +207,7 @@ export const ToonClouds = memo(
       return () => {
         gsap.ticker.remove(tick);
       };
-    }, [invalidate]);
+    }, [isAnimComplete, reversing, isOrbitActive, invalidate]);
 
     return (
       <group ref={rootRef} visible>

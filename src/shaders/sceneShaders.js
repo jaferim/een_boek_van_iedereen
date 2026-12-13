@@ -541,11 +541,9 @@ const renderFullscreenBakeQuad = (
 };
 
 /**
- * Bakes expensive procedural GPU fields once at startup into offscreen textures:
- * - Two 512x512 HalfFloatType Gabor scalar LUTs (purple vs colored furniture)
- *   so runtime shading replaces 72 Gabor impulses with a single bilinear lookup.
- * - One 1024x768 UnsignedByteType floor pencil SDF distance early-out map so ~90%
- *   of empty floor pixels skip all Bezier curve solvers and simplex noise.
+ * Bakes two 512x512 HalfFloatType Gabor scalar LUTs (purple vs colored furniture)
+ * once at startup into offscreen textures so runtime shading replaces 72 Gabor
+ * impulses with a single bilinear lookup.
  */
 export const bakeSceneShaderMaps = (gl) => {
   if (!gl) return null;
