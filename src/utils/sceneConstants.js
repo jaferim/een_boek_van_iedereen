@@ -87,14 +87,14 @@ export const CAMERA_REVERSE_DURATION = 3.8;
 export const BOOKLET_FADE_DELAY = REVERSE_ZOOM_DELAY + CAMERA_REVERSE_DURATION;
 export const BOOKLET_FADE_DURATION = 1.0;
 
-const DEFAULT_ENDING_VIDEO = "/mp4/blue_knight.mp4";
+const DEFAULT_ENDING_VIDEO = "/mp4/knight.mp4";
 const CHARACTER_ENDING_VIDEOS = {
-  "een ridder": "/mp4/blue_knight.mp4",
-  "een draak": "/mp4/blue_knight.mp4",
-  "een heks": "/mp4/blue_knight.mp4",
-  "een piraat": "/mp4/blue_knight.mp4",
-  "een robot": "/mp4/blue_knight.mp4",
-  "een konijn": "/mp4/blue_knight.mp4",
+  "een ridder": "/mp4/knight.mp4",
+  "een draak": "/mp4/dragon.mp4",
+  "een heks": "/mp4/witch.mp4",
+  "een piraat": "/mp4/pirate_ship.mp4",
+  "een robot": "/mp4/robot.mp4",
+  "een konijn": "/mp4/rabbit.mp4",
 };
 
 export const getEndingVideoForCharacter = (characterSlotText) =>

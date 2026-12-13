@@ -62,6 +62,9 @@ const getLeadingColorKeys = (votes) => {
 
 const EMPTY_OCCUPANCY = { red: 0, green: 0, blue: 0 };
 
+const isStoryCycleComplete = (rowStates) =>
+  rowStates.every((status) => status === "filled-in");
+
 let countdownTimerId = null;
 let nextVoteFeedbackId = 1;
 
@@ -114,6 +117,7 @@ export const useStoryStore = create((set, get) => ({
   selectedOptions: createInitialSelectedOptions(),
   rightRowIndex: 0,
   columnOptionIndices: createRowColumnOptionIndices(0),
+  pageNumber: 1,
   countdown: COUNTDOWN_SECONDS,
   hoveredColor: null,
   isCountingDown: false,
@@ -345,6 +349,9 @@ export const useStoryStore = create((set, get) => ({
           selectedOptions: createInitialSelectedOptions(),
           rightRowIndex: 0,
           columnOptionIndices: createRowColumnOptionIndices(0),
+          pageNumber: isStoryCycleComplete(state.rowStates)
+            ? state.pageNumber + 1
+            : state.pageNumber,
           countdown: COUNTDOWN_SECONDS,
           hoveredColor: null,
           isCountingDown: false,
@@ -394,18 +401,21 @@ export const useStoryStore = create((set, get) => ({
 
   resetRows: () => {
     stopCountdownTimer();
-    set({
+    set((state) => ({
       rowStates: createInitialRowStates(),
       selectedOptions: createInitialSelectedOptions(),
       rightRowIndex: 0,
       columnOptionIndices: createRowColumnOptionIndices(0),
+      pageNumber: isStoryCycleComplete(state.rowStates)
+        ? state.pageNumber + 1
+        : state.pageNumber,
       countdown: COUNTDOWN_SECONDS,
       hoveredColor: null,
       isCountingDown: false,
       votes: createInitialVotes(),
       crowdOccupancy: { ...EMPTY_OCCUPANCY },
       voteFeedback: null,
-    });
+    }));
   },
 }));
 

@@ -1515,35 +1515,11 @@ const App = () => {
     const optionIdx = state.selectedOptions[lastFilledIdx] ?? 0;
     return storyData[lastFilledIdx]?.options?.[optionIdx]?.color ?? null;
   });
-  const winningTableColor = useMemo(() => {
-    const activeColorVar =
-      voteFeedbackColorKey === "red"
-        ? "var(--color-red)"
-        : voteFeedbackColorKey === "blue"
-          ? "var(--color-blue)"
-          : voteFeedbackColorKey === "green"
-            ? "var(--color-green)"
-            : (hoveredVoteColor ?? lastFilledVoteColor);
-    if (activeColorVar === "var(--color-red)") return "#8f383b";
-    if (activeColorVar === "var(--color-blue)") return "#36528c";
-    if (activeColorVar === "var(--color-green)") return "#2c6b49";
-    return null;
-  }, [hoveredVoteColor, voteFeedbackColorKey, lastFilledVoteColor]);
-  const bookletRightEdgeRef = useRef(Infinity);
-  const bookletJumpTriggerRef = useRef(null);
-  const handleBookletRightEdgeChange = useCallback((edge) => {
-    bookletRightEdgeRef.current = edge;
-  }, []);
-  const registerBookletJumpTrigger = useCallback((fn) => {
-    bookletJumpTriggerRef.current = fn;
-  }, []);
-  const handleBookLandImpact = useCallback(() => {
-    bookletJumpTriggerRef.current?.();
-  }, []);
-  const selectedCharacterSlot = useStoryStore(
-    (state) =>
-      storyData[0]?.options?.[state.selectedOptions[0] ?? 0]?.slotText ?? "",
+  const selectedCharacterOption = useStoryStore(
+    (state) => storyData[0]?.options?.[state.selectedOptions[0] ?? 0] ?? null,
   );
+  const selectedCharacterSlot = selectedCharacterOption?.slotText ?? "";
+  const selectedCharacterColor = selectedCharacterOption?.color ?? null;
   const endingVideoSrc = getEndingVideoForCharacter(selectedCharacterSlot);
   const endingSessionKey =
     isBookOpen && isStoryComplete ? `${params.replayKey}-ending` : null;
@@ -1576,6 +1552,42 @@ const App = () => {
     : endingTimerState.key === endingSessionKey
       ? endingTimerState.stage
       : "linger";
+
+  const winningTableColor = useMemo(() => {
+    const isEndingVideoPhase =
+      currentEndingStage === "fading" || currentEndingStage === "video";
+    const activeColorVar =
+      isEndingVideoPhase && selectedCharacterColor
+        ? selectedCharacterColor
+        : voteFeedbackColorKey === "red"
+          ? "var(--color-red)"
+          : voteFeedbackColorKey === "blue"
+            ? "var(--color-blue)"
+            : voteFeedbackColorKey === "green"
+              ? "var(--color-green)"
+              : (hoveredVoteColor ?? lastFilledVoteColor);
+    if (activeColorVar === "var(--color-red)") return "#8f383b";
+    if (activeColorVar === "var(--color-blue)") return "#36528c";
+    if (activeColorVar === "var(--color-green)") return "#2c6b49";
+    return null;
+  }, [
+    currentEndingStage,
+    selectedCharacterColor,
+    hoveredVoteColor,
+    voteFeedbackColorKey,
+    lastFilledVoteColor,
+  ]);
+  const bookletRightEdgeRef = useRef(Infinity);
+  const bookletJumpTriggerRef = useRef(null);
+  const handleBookletRightEdgeChange = useCallback((edge) => {
+    bookletRightEdgeRef.current = edge;
+  }, []);
+  const registerBookletJumpTrigger = useCallback((fn) => {
+    bookletJumpTriggerRef.current = fn;
+  }, []);
+  const handleBookLandImpact = useCallback(() => {
+    bookletJumpTriggerRef.current?.();
+  }, []);
 
   const isEndingPlaying = currentEndingStage === "video" && !isReversing;
   const isVotingReady =

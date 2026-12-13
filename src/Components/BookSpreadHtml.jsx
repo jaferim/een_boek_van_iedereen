@@ -227,6 +227,7 @@ const VoteChoiceFeedback = ({
 };
 
 const LeftBookSpread = memo(({ sharedStyle, isFadingOut }) => {
+  const pageNumber = useStoryStore((state) => state.pageNumber);
   const isWhoFilled = useStoryStore(
     (state) => state.rowStates[0] === "filled-in",
   );
@@ -271,7 +272,7 @@ const LeftBookSpread = memo(({ sharedStyle, isFadingOut }) => {
       <footer className="annotation-wrapper">
         <h2 className="book-annotation">Een Boek voor iedereen</h2>
         <LineDivider strokeColor={"stroke-gray"} />
-        <h2 className="book-annotation">128</h2>
+        <h2 className="book-annotation">{pageNumber}</h2>
       </footer>
     </article>
   );

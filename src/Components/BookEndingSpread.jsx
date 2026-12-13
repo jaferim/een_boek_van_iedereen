@@ -11,10 +11,13 @@ import {
   setMeshVisibility,
 } from "../utils/sceneUtils";
 
+const BOOKLET_TRANSITION_PLAYTIME_SEC = 8;
+
 /**
  * Preloads the character's ending MP4 while the final story lingers, then plays
  * it seamlessly stretched across both book pages using GSAP for the fade-in and
- * ticker updates before firing onEnded at the end of playback.
+ * ticker updates, triggering `onEnded` after 8 seconds of playback while keeping
+ * the video running throughout the transition.
  */
 export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
   const meshRef = useRef(null);
@@ -145,9 +148,11 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       }
 
       let playFallbackTimer = null;
+      let hasStartedPlayback = false;
       const startVideoAndReveal = () => {
         video.currentTime = 0;
         video.playbackRate = 1;
+        hasStartedPlayback = true;
         markTextureNeedsUpdate(texture);
         setMeshVisibility(mesh, true);
         video.play().catch(() => {
@@ -170,6 +175,12 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       const tickTexture = () => {
         if (video.readyState >= 2 && !video.paused) {
           markTextureNeedsUpdate(texture);
+        }
+        if (
+          hasStartedPlayback &&
+          video.currentTime >= BOOKLET_TRANSITION_PLAYTIME_SEC
+        ) {
+          finishOnceRef.current?.();
         }
       };
 
