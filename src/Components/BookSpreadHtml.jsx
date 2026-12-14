@@ -391,18 +391,34 @@ const FLASH_COLOR_CLASSES = {
     fill: "fill-red",
     stroke: "stroke-red",
     text: "!text-red",
+    slotBorder: "slot-border-red",
   },
   blue: {
     fill: "fill-blue",
     stroke: "stroke-blue",
     text: "!text-blue",
+    slotBorder: "slot-border-blue",
   },
   green: {
     fill: "fill-green",
     stroke: "stroke-green",
     text: "!text-green",
+    slotBorder: "slot-border-green",
   },
 };
+
+const OPTION_COLOR_KEY_BY_VAR = {
+  "var(--color-red)": "red",
+  "var(--color-blue)": "blue",
+  "var(--color-green)": "green",
+};
+
+if (typeof Image !== "undefined") {
+  for (const key of ["red", "blue", "green"]) {
+    const img = new Image();
+    img.src = `/svg/slot-border-${key}.svg`;
+  }
+}
 
 const PageRow = ({ index, options, iconSize, type, shape }) => {
   const status = useStoryStore(
@@ -471,8 +487,13 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
       </div>
     );
   }
+  const rowColorKey = OPTION_COLOR_KEY_BY_VAR[color] ?? "red";
   const flashPalette =
-    FLASH_COLOR_CLASSES[voteFeedback?.colorKey] ?? FLASH_COLOR_CLASSES.red;
+    FLASH_COLOR_CLASSES[
+      isLatestAddition && voteFeedback?.colorKey
+        ? voteFeedback.colorKey
+        : rowColorKey
+    ] ?? FLASH_COLOR_CLASSES.red;
   const innerColorClass = isLatestAddition
     ? flashPalette.fill
     : "fill-gray-dark";
@@ -480,6 +501,7 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
     ? flashPalette.stroke
     : "stroke-gray-dark";
   const textColorClass = isLatestAddition ? flashPalette.text : "";
+  const slotBorderClass = flashPalette.slotBorder;
 
   return (
     <div className="flex flex-col gap-y-6 w-full min-w-0">
@@ -509,6 +531,8 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
             slotText={slotText}
             iconSize={iconSize}
             textColorClass={textColorClass}
+            slotBorderClass={slotBorderClass}
+            isHighlighted={isLatestAddition}
           />
         </div>
       </div>
@@ -517,7 +541,15 @@ const PageRow = ({ index, options, iconSize, type, shape }) => {
   );
 };
 
-const Slot = ({ icon, slotText, iconSize, type, textColorClass = "" }) => {
+const Slot = ({
+  icon,
+  slotText,
+  iconSize,
+  type,
+  textColorClass = "",
+  slotBorderClass = "",
+  isHighlighted = false,
+}) => {
   return (
     <div className="flex gap-2 items-center min-w-0 max-w-full">
       <div
@@ -525,9 +557,21 @@ const Slot = ({ icon, slotText, iconSize, type, textColorClass = "" }) => {
       >
         {icon}
       </div>
-      <div className="slot-border inline-block -ml-12 pl-6.5 relative z-0 min-w-0 max-w-full">
+      <div className="inline-block -ml-12 pl-6.5 relative z-0 min-w-0 max-w-full border-solid border-y-[6px] border-x-[20px] border-transparent">
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute -inset-y-[6px] -inset-x-[20px] slot-border transition-opacity duration-700 ease-in-out ${
+            isHighlighted ? "opacity-0" : "opacity-100"
+          }`}
+        />
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute -inset-y-[6px] -inset-x-[20px] slot-border ${slotBorderClass} transition-opacity duration-700 ease-in-out ${
+            isHighlighted ? "opacity-100" : "opacity-0"
+          }`}
+        />
         <p
-          className={`filled-row-p transition-colors duration-700 ease-in-out ${textColorClass}`}
+          className={`filled-row-p relative transition-colors duration-700 ease-in-out ${textColorClass}`}
         >
           {slotText}
         </p>

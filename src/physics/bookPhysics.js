@@ -7,7 +7,9 @@ import {
   BOOK_POSITION,
   BOOK_ROTATION_Z,
   BOOK_TABLE_SCALE,
+  BOOKLET_CTA_RIGHT_SHIFT,
   BOOKLET_TABLE_SCALE,
+  CAMERA_CLOSE_TILT,
   CAMERA_CLOSE_VECTOR,
   CAMERA_OVERHEAD_TARGET_VECTOR,
   CAMERA_OVERHEAD_VECTOR,
@@ -446,24 +448,38 @@ export const useBookDropPhysics = ({
     };
     gsap.ticker.add(stepFlyOff);
 
+    const revStartTarget = CAMERA_TARGET_VECTOR.clone();
     const revCloseOffset =
       CAMERA_CLOSE_VECTOR.clone().sub(CAMERA_TARGET_VECTOR);
     const revOverheadOffset = CAMERA_OVERHEAD_VECTOR.clone().sub(
       CAMERA_OVERHEAD_TARGET_VECTOR,
     );
-    const revStartDist = Math.max(0.05, revCloseOffset.length());
+    let revStartDist = Math.max(0.05, revCloseOffset.length());
     const revEndDist = Math.max(0.05, revOverheadOffset.length());
     const revStartDir = revCloseOffset.clone().divideScalar(revStartDist);
     const revEndDir = revOverheadOffset.clone().divideScalar(revEndDist);
-    const revStartPolar = Math.acos(
-      THREE.MathUtils.clamp(revStartDir.y, -1, 1),
-    );
+    let revStartPolar = Math.acos(THREE.MathUtils.clamp(revStartDir.y, -1, 1));
     const revEndPolar = Math.acos(THREE.MathUtils.clamp(revEndDir.y, -1, 1));
     const revStartAzimuth = BOOK_ROTATION_Z;
     const revEndAzimuth = Math.atan2(revEndDir.x, revEndDir.z);
     let revDeltaAzimuth =
       ((revEndAzimuth - revStartAzimuth + Math.PI) % (Math.PI * 2)) - Math.PI;
     if (revDeltaAzimuth < -Math.PI) revDeltaAzimuth += Math.PI * 2;
+    let hasCapturedRevCamStart = false;
+    const ensureRevCamStart = () => {
+      if (hasCapturedRevCamStart) return;
+      hasCapturedRevCamStart = true;
+      if (controls?.target) {
+        revStartTarget.copy(controls.target);
+      }
+      revCloseOffset.copy(camera.position).sub(revStartTarget);
+      const dist = revCloseOffset.length();
+      if (dist > 0.05) {
+        revStartDist = dist;
+        revStartDir.copy(revCloseOffset).divideScalar(dist);
+        revStartPolar = Math.acos(THREE.MathUtils.clamp(revStartDir.y, -1, 1));
+      }
+    };
     const revCurrDir = new THREE.Vector3();
     const revCurrTarget = new THREE.Vector3();
     const revForward = new THREE.Vector3();
@@ -612,8 +628,13 @@ export const useBookDropPhysics = ({
       delay: REVERSE_ZOOM_DELAY,
       duration: CAMERA_REVERSE_DURATION,
       ease: "power3.inOut",
+      onStart: () => {
+        if (isReverted) return;
+        ensureRevCamStart();
+      },
       onUpdate: () => {
         if (isReverted) return;
+        ensureRevCamStart();
         const dist =
           revStartDist * Math.pow(revEndDist / revStartDist, revCamProxy.t);
         const polar = THREE.MathUtils.lerp(
@@ -629,7 +650,7 @@ export const useBookDropPhysics = ({
           sinPolar * Math.cos(azimuth),
         );
         revCurrTarget
-          .copy(CAMERA_TARGET_VECTOR)
+          .copy(revStartTarget)
           .lerp(CAMERA_OVERHEAD_TARGET_VECTOR, revCamProxy.t);
         camera.position.copy(revCurrTarget).addScaledVector(revCurrDir, dist);
         if (controls) {
@@ -720,6 +741,17 @@ const BOOKLET_HALF_EXTENTS = new CANNON.Vec3(
 const TABLE_SCREEN_RIGHT_VEC = new THREE.Vector3(1, 0, 0).applyQuaternion(
   BOOK_YAW_QUAT,
 );
+const BOOKLET_OPEN_CAMERA_HEIGHT = 0.35;
+const BOOKLET_OPEN_TARGET_RIGHT_OFFSET = -0.075 + BOOKLET_CTA_RIGHT_SHIFT;
+const BOOKLET_OPEN_TARGET_VECTOR = CAMERA_TARGET_VECTOR.clone().addScaledVector(
+  TABLE_SCREEN_RIGHT_VEC,
+  BOOKLET_OPEN_TARGET_RIGHT_OFFSET,
+);
+const BOOKLET_OPEN_CAMERA_VECTOR = new THREE.Vector3(
+  BOOKLET_OPEN_TARGET_VECTOR.x + Math.sin(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,
+  TABLE_TOP_Y + BOOKLET_OPEN_CAMERA_HEIGHT,
+  BOOKLET_OPEN_TARGET_VECTOR.z + Math.cos(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,
+);
 
 /**
  * Slides the scaled-down passport booklet onto the table using Cannon.js when
@@ -733,7 +765,7 @@ export const useBookletThrowPhysics = ({
   onRightEdgeChange = null,
   registerJumpTrigger = null,
 }) => {
-  const { invalidate } = useThree();
+  const { camera, controls, invalidate } = useThree();
   const tempBodyQuatRef = useRef(new THREE.Quaternion());
   const onRightEdgeChangeRef = useRef(onRightEdgeChange);
   const registerJumpTriggerRef = useRef(registerJumpTrigger);
@@ -758,8 +790,7 @@ export const useBookletThrowPhysics = ({
       return undefined;
     }
 
-    const restY =
-      TABLE_TOP_Y + (PAGE_DEPTH * 0.15 + 0.0003) * BOOKLET_TABLE_SCALE;
+    const restY = TABLE_TOP_Y + 0.0004 * BOOKLET_TABLE_SCALE;
     const world = new CANNON.World({
       gravity: new CANNON.Vec3(0, -9.82, 0),
     });
@@ -790,7 +821,15 @@ export const useBookletThrowPhysics = ({
     const initQuat = new THREE.Quaternion()
       .setFromEuler(new THREE.Euler(0, -0.14, 0, "XYZ"))
       .multiply(BOOK_YAW_QUAT);
-    body.position.set(BOOK_POSITION[0] + 0.6, restY, BOOK_POSITION[2] - 0.45);
+    body.position.set(
+      BOOK_POSITION[0] +
+        0.6 +
+        TABLE_SCREEN_RIGHT_VEC.x * BOOKLET_CTA_RIGHT_SHIFT,
+      restY,
+      BOOK_POSITION[2] -
+        0.45 +
+        TABLE_SCREEN_RIGHT_VEC.z * BOOKLET_CTA_RIGHT_SHIFT,
+    );
     body.quaternion.set(initQuat.x, initQuat.y, initQuat.z, initQuat.w);
     body.velocity.set(-1.12, 0, 0.84);
     body.angularVelocity.set(0, 0.34, 0);
@@ -806,22 +845,121 @@ export const useBookletThrowPhysics = ({
     applyOpennessRef?.current?.(0);
 
     const BOOKLET_SLIDE_DELAY = 0.95;
+    const BOOKLET_CRACK_OPENNESS = 0.032;
+    const BOOKLET_OPEN_FINAL = 0.935;
+    const BOOKLET_OPEN_DURATION = 3.4;
+    const BOOKLET_HALFWAY_TIME =
+      BOOKLET_SLIDE_DELAY + (REVERSE_ZOOM_DELAY - BOOKLET_SLIDE_DELAY) * 0.5;
+    const BOOKLET_OPEN_START =
+      BOOKLET_HALFWAY_TIME - BOOKLET_OPEN_DURATION * 0.5;
+    const BOOKLET_CLOSE_DURATION = 3.4;
+    const BOOKLET_CLOSE_START =
+      REVERSE_ZOOM_DELAY - BOOKLET_CLOSE_DURATION - 0.4;
+    const BOOKLET_CAM_ZOOM_SCALE = 0.65;
+    const BOOKLET_OPEN_CAM_DURATION =
+      BOOKLET_OPEN_DURATION * BOOKLET_CAM_ZOOM_SCALE;
+    const BOOKLET_OPEN_CAM_START =
+      BOOKLET_OPEN_START +
+      (BOOKLET_OPEN_DURATION - BOOKLET_OPEN_CAM_DURATION) * 0.5;
+    const BOOKLET_CLOSE_CAM_DURATION =
+      BOOKLET_CLOSE_DURATION * BOOKLET_CAM_ZOOM_SCALE;
+    const BOOKLET_CLOSE_CAM_START =
+      BOOKLET_CLOSE_START +
+      (BOOKLET_CLOSE_DURATION - BOOKLET_CLOSE_CAM_DURATION) * 0.5;
+
     let isDisposed = false;
     let totalElapsed = 0;
     let startedSlide = false;
-    let opened = false;
     let settled = false;
     const openProxy = { t: 0 };
+    const camZoomProxy = { t: 0 };
+    const currCamPos = new THREE.Vector3();
+    const currCamTarget = new THREE.Vector3();
     const jumpProxy = { t: 0 };
-    let openTween = null;
     let jumpTween = null;
     let jumped = false;
+
+    const syncOpenness = () => {
+      if (isDisposed) return;
+      applyOpennessRef?.current?.(THREE.MathUtils.clamp(openProxy.t, 0, 1));
+      invalidate();
+    };
+
+    const syncOpenCamera = () => {
+      if (isDisposed) return;
+      currCamPos
+        .copy(CAMERA_CLOSE_VECTOR)
+        .lerp(BOOKLET_OPEN_CAMERA_VECTOR, camZoomProxy.t);
+      currCamTarget
+        .copy(CAMERA_TARGET_VECTOR)
+        .lerp(BOOKLET_OPEN_TARGET_VECTOR, camZoomProxy.t);
+      setCameraPose(camera, controls, currCamPos, currCamTarget);
+      invalidate();
+    };
+
+    // Subtle slide-in crack, centered elastic.inOut open/close so both the
+    // booklet and centered power2.inOut camera zoom move from rest and cross
+    // midpoint together smoothly.
+    const openTimeline = gsap.timeline();
+    openTimeline
+      .to(
+        openProxy,
+        {
+          t: BOOKLET_CRACK_OPENNESS,
+          duration: 2.2,
+          ease: "power2.out",
+          onUpdate: syncOpenness,
+        },
+        BOOKLET_SLIDE_DELAY + 0.1,
+      )
+      .to(
+        openProxy,
+        {
+          t: BOOKLET_OPEN_FINAL,
+          duration: BOOKLET_OPEN_DURATION,
+          ease: "elastic.inOut(1, 0.95)",
+          onUpdate: syncOpenness,
+        },
+        BOOKLET_OPEN_START,
+      )
+      .to(
+        camZoomProxy,
+        {
+          t: 1,
+          duration: BOOKLET_OPEN_CAM_DURATION,
+          ease: "power2.inOut",
+          onUpdate: syncOpenCamera,
+        },
+        BOOKLET_OPEN_CAM_START,
+      )
+      .to(
+        openProxy,
+        {
+          t: BOOKLET_CRACK_OPENNESS,
+          duration: BOOKLET_CLOSE_DURATION,
+          ease: "elastic.inOut(1, 0.95)",
+          onUpdate: syncOpenness,
+        },
+        BOOKLET_CLOSE_START,
+      )
+      .to(
+        camZoomProxy,
+        {
+          t: 0,
+          duration: BOOKLET_CLOSE_CAM_DURATION,
+          ease: "power2.inOut",
+          onUpdate: syncOpenCamera,
+        },
+        BOOKLET_CLOSE_CAM_START,
+      );
 
     const triggerJump = () => {
       if (jumped || isDisposed || !groupRef.current) return;
       jumped = true;
       settled = true;
-      openTween?.kill();
+      openTimeline.kill();
+      openProxy.t = 0;
+      applyOpennessRef?.current?.(0);
       groupRef.current.visible = true;
 
       const startY = groupRef.current.position.y;
@@ -869,20 +1007,6 @@ export const useBookletThrowPhysics = ({
       const slideTime = totalElapsed - BOOKLET_SLIDE_DELAY;
       world.step(1 / 60, dt, 3);
 
-      if (!opened && slideTime >= 0.1) {
-        opened = true;
-        openTween = gsap.to(openProxy, {
-          t: 0.032,
-          duration: 2.2,
-          ease: "power2.out",
-          onUpdate: () => {
-            if (isDisposed) return;
-            applyOpennessRef?.current?.(openProxy.t);
-            invalidate();
-          },
-        });
-      }
-
       const bq = body.quaternion;
       const bodyQuat = tempBodyQuatRef.current.set(bq.x, bq.y, bq.z, bq.w);
       groupRef.current.position.set(body.position.x, restY, body.position.z);
@@ -911,11 +1035,11 @@ export const useBookletThrowPhysics = ({
       isDisposed = true;
       registerJumpTriggerRef.current?.(null);
       gsap.ticker.remove(stepThrow);
-      openTween?.kill();
+      openTimeline.kill();
       jumpTween?.kill();
       onRightEdgeChangeRef.current?.(Infinity);
       group.visible = false;
       group.scale.setScalar(BOOKLET_TABLE_SCALE);
     };
-  }, [active, applyOpennessRef, groupRef, invalidate]);
+  }, [active, applyOpennessRef, camera, controls, groupRef, invalidate]);
 };

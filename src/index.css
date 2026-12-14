@@ -217,10 +217,22 @@ body {
 @utility slot-border {
   border-style: solid;
   border-width: 6px 20px;
-  border-image-source: url("/svg/slot-border.svg");
+  border-image-source: var(--slot-border-source, url("/svg/slot-border.svg"));
   border-image-slice: 21 22;
   border-image-width: 21px 22px;
   border-image-repeat: stretch;
+}
+
+.slot-border-red {
+  --slot-border-source: url("/svg/slot-border-red.svg");
+}
+
+.slot-border-blue {
+  --slot-border-source: url("/svg/slot-border-blue.svg");
+}
+
+.slot-border-green {
+  --slot-border-source: url("/svg/slot-border-green.svg");
 }
 
 @keyframes book-spread-fade-in {

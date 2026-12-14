@@ -4,6 +4,7 @@ import gsap from "gsap";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import {
+  BOOKLET_CTA_RIGHT_SHIFT,
   BOOKLET_FADE_DELAY,
   BOOKLET_FADE_DURATION,
   BOOK_ROTATION_Z,
@@ -21,7 +22,7 @@ const CTA_PLANE_WIDTH = 0.305;
 const CTA_PLANE_HEIGHT = CTA_PLANE_WIDTH * (CTA_IMAGE_H / CTA_IMAGE_W);
 
 // Positioned in table-plane screen coordinates directly to the right of the booklet.
-const CTA_OFFSET_RIGHT = 0.135;
+const CTA_OFFSET_RIGHT = 0.135 + BOOKLET_CTA_RIGHT_SHIFT;
 const CTA_OFFSET_UP = 0.012;
 const CTA_ETCH_Y = TABLE_TOP_Y + 0.00018;
 

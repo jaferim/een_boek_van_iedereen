@@ -14,18 +14,19 @@ import {
 const BOOKLET_TRANSITION_PLAYTIME_SEC = 8;
 
 /**
- * Preloads the character's ending MP4 while the final story lingers, then plays
- * it seamlessly stretched across both book pages using GSAP for the fade-in and
- * ticker updates, triggering `onEnded` after 8 seconds of playback while keeping
- * the video running throughout the transition.
+ * Keeps a single reusable `<video>` element, `VideoTexture`, and spread mesh across
+ * exhibition loops to prevent hardware decoder churn over multi-hour sessions.
+ * Preloads the active character's MP4 during linger, plays across both open pages,
+ * and fires `onEnded` after 8 seconds while keeping playback running into reset.
  */
-export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
+export const BookEndingSpread = ({ videoSrc = null, playing = false, onEnded }) => {
   const meshRef = useRef(null);
   const onEndedRef = useRef(onEnded);
   const finishOnceRef = useRef(null);
   const textureRef = useRef(null);
   const videoRef = useRef(null);
   const materialRef = useRef(null);
+  const loadedSrcRef = useRef(null);
 
   useEffect(() => {
     onEndedRef.current = onEnded;
@@ -35,8 +36,6 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
 
   useEffect(() => {
     const mesh = meshRef.current;
-    let isDisposed = false;
-    let hasFinished = false;
 
     const video = document.createElement("video");
     video.crossOrigin = "anonymous";
@@ -80,38 +79,30 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
     assignMeshMaterial(mesh, material);
     setMeshVisibility(mesh, false);
 
-    const finishOnce = () => {
-      if (isDisposed || hasFinished) return;
-      hasFinished = true;
-      onEndedRef.current?.();
-    };
-    finishOnceRef.current = finishOnce;
-
     const handleLoadedData = () => {
-      if (isDisposed) return;
       video.currentTime = 0;
       markTextureNeedsUpdate(texture);
     };
 
     const handleEnded = () => {
-      finishOnce();
+      finishOnceRef.current?.();
     };
 
     let errorTimerId = null;
     const handleError = () => {
-      if (isDisposed || !video.error) return;
-      errorTimerId = setTimeout(finishOnce, 1000);
+      if (!video.error) return;
+      if (errorTimerId) clearTimeout(errorTimerId);
+      errorTimerId = setTimeout(() => {
+        errorTimerId = null;
+        finishOnceRef.current?.();
+      }, 1000);
     };
 
     video.addEventListener("loadeddata", handleLoadedData);
     video.addEventListener("ended", handleEnded);
     video.addEventListener("error", handleError);
-    video.src = videoSrc;
-    video.load();
 
     return () => {
-      isDisposed = true;
-      if (finishOnceRef.current === finishOnce) finishOnceRef.current = null;
       if (errorTimerId) clearTimeout(errorTimerId);
       video.removeEventListener("loadeddata", handleLoadedData);
       video.removeEventListener("ended", handleEnded);
@@ -120,6 +111,7 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       video.removeAttribute("src");
       video.load();
       video.remove();
+      loadedSrcRef.current = null;
       if (videoRef.current === video) videoRef.current = null;
       if (textureRef.current === texture) textureRef.current = null;
       if (materialRef.current === material) materialRef.current = null;
@@ -127,6 +119,33 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       texture.dispose();
       material.dispose();
     };
+  }, []);
+
+  useEffect(() => {
+    const mesh = meshRef.current;
+    const video = videoRef.current;
+    const texture = textureRef.current;
+    const material = materialRef.current;
+    if (!video || !texture || !material) return;
+
+    if (!videoSrc) {
+      video.pause();
+      if (video.readyState >= 1) {
+        video.currentTime = 0;
+      }
+      setMaterialOpacity(material, 0);
+      setMeshVisibility(mesh, false);
+      return;
+    }
+
+    if (loadedSrcRef.current !== videoSrc) {
+      loadedSrcRef.current = videoSrc;
+      video.src = videoSrc;
+      video.load();
+    } else if (video.readyState >= 1) {
+      video.currentTime = 0;
+      markTextureNeedsUpdate(texture);
+    }
   }, [videoSrc]);
 
   useEffect(() => {
@@ -141,15 +160,27 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       const video = videoRef.current;
       const texture = textureRef.current;
       const material = materialRef.current;
-      if (!mesh || !video || !texture || !material || !playing) {
+      if (!mesh || !video || !texture || !material || !playing || !videoSrc) {
+        finishOnceRef.current = null;
         if (mesh) setMeshVisibility(mesh, false);
         if (material) setMaterialOpacity(material, 0);
+        if (video) video.pause();
         return undefined;
       }
+
+      let isCleanedUp = false;
+      let hasFinished = false;
+      const finishOnce = () => {
+        if (isCleanedUp || hasFinished) return;
+        hasFinished = true;
+        onEndedRef.current?.();
+      };
+      finishOnceRef.current = finishOnce;
 
       let playFallbackTimer = null;
       let hasStartedPlayback = false;
       const startVideoAndReveal = () => {
+        if (isCleanedUp) return;
         video.currentTime = 0;
         video.playbackRate = 1;
         hasStartedPlayback = true;
@@ -180,7 +211,7 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
           hasStartedPlayback &&
           video.currentTime >= BOOKLET_TRANSITION_PLAYTIME_SEC
         ) {
-          finishOnceRef.current?.();
+          finishOnce();
         }
       };
 
@@ -198,9 +229,14 @@ export const BookEndingSpread = ({ videoSrc, playing = false, onEnded }) => {
       }
 
       return () => {
+        isCleanedUp = true;
+        if (finishOnceRef.current === finishOnce) finishOnceRef.current = null;
         if (playFallbackTimer) clearTimeout(playFallbackTimer);
         gsap.ticker.remove(tickTexture);
         if (onCanPlay) video.removeEventListener("canplay", onCanPlay);
+        video.pause();
+        setMaterialOpacity(material, 0);
+        setMeshVisibility(mesh, false);
       };
     },
     { dependencies: [playing, videoSrc], revertOnUpdate: true },

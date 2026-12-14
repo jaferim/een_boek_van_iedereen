@@ -14,7 +14,6 @@ import {
   useState,
 } from "react";
 import * as THREE from "three";
-import { RectAreaLightUniformsLib } from "three/examples/jsm/lights/RectAreaLightUniformsLib.js";
 import { BookEndingSpread } from "./Components/BookEndingSpread";
 import { BookSpreadHtml } from "./Components/BookSpreadHtml";
 import { ThrownBooklet } from "./Components/Booklet";
@@ -104,77 +103,78 @@ const Page = memo(
     pageIndex,
     children = null,
   }) => {
-  const groupRef = useRef(null);
+    const groupRef = useRef(null);
 
-  const { mesh, outlineMesh, skeleton } = useMemo(() => {
-    const bone0 = new THREE.Bone();
-    const bone1 = new THREE.Bone();
-    const bone2 = new THREE.Bone();
-    bone0.position.set(0, 0, 0);
-    bone1.position.set(PAGE_BONE1_POS, 0, 0);
-    bone2.position.set(PAGE_BONE2_POS - PAGE_BONE1_POS, 0, 0);
-    bone0.add(bone1);
-    bone1.add(bone2);
+    const { mesh, outlineMesh, skeleton } = useMemo(() => {
+      const bone0 = new THREE.Bone();
+      const bone1 = new THREE.Bone();
+      const bone2 = new THREE.Bone();
+      bone0.position.set(0, 0, 0);
+      bone1.position.set(PAGE_BONE1_POS, 0, 0);
+      bone2.position.set(PAGE_BONE2_POS - PAGE_BONE1_POS, 0, 0);
+      bone0.add(bone1);
+      bone1.add(bone2);
 
-    const skel = new THREE.Skeleton([bone0, bone1, bone2]);
+      const skel = new THREE.Skeleton([bone0, bone1, bone2]);
 
-    const skinnedMesh = new THREE.SkinnedMesh(geometry, material);
-    skinnedMesh.castShadow = castShadow;
-    skinnedMesh.receiveShadow = true;
-    skinnedMesh.raycast = noopRaycast;
+      const skinnedMesh = new THREE.SkinnedMesh(geometry, material);
+      skinnedMesh.castShadow = castShadow;
+      skinnedMesh.receiveShadow = true;
+      skinnedMesh.raycast = noopRaycast;
 
-    skinnedMesh.add(bone0);
-    skinnedMesh.bind(skel);
+      skinnedMesh.add(bone0);
+      skinnedMesh.bind(skel);
 
-    const outline = outlineMaterial
-      ? createAttachedOutlineMesh(
-          geometry,
-          skel,
-          skinnedMesh.bindMatrix,
-          outlineMaterial,
-        )
-      : null;
+      const outline = outlineMaterial
+        ? createAttachedOutlineMesh(
+            geometry,
+            skel,
+            skinnedMesh.bindMatrix,
+            outlineMaterial,
+          )
+        : null;
 
-    return { mesh: skinnedMesh, outlineMesh: outline, skeleton: skel };
-  }, [geometry, material, outlineMaterial, castShadow]);
+      return { mesh: skinnedMesh, outlineMesh: outline, skeleton: skel };
+    }, [geometry, material, outlineMaterial, castShadow]);
 
-  useEffect(() => {
-    registerPage?.(pageIndex, {
-      group: groupRef.current,
-      bones: skeleton.bones,
-    });
-    return () => {
-      registerPage?.(pageIndex, null);
-      skeleton.dispose();
-    };
-  }, [pageIndex, registerPage, skeleton]);
+    useEffect(() => {
+      registerPage?.(pageIndex, {
+        group: groupRef.current,
+        bones: skeleton.bones,
+      });
+      return () => {
+        registerPage?.(pageIndex, null);
+        skeleton.dispose();
+      };
+    }, [pageIndex, registerPage, skeleton]);
 
-  return (
-    <group ref={groupRef}>
-      <primitive object={mesh} />
-      {outlineMesh && (
-        <primitive object={outlineMesh} visible={outlineEnabled} />
-      )}
+    return (
+      <group ref={groupRef}>
+        <primitive object={mesh} />
+        {outlineMesh && (
+          <primitive object={outlineMesh} visible={outlineEnabled} />
+        )}
 
-      {faceSide && children && (
-        <Html
-          transform
-          wrapperClass="mix-blend-multiply"
-          distanceFactor={0.5}
-          pointerEvents="none"
-          position={[
-            PAGE_WIDTH / 2,
-            0,
-            faceSide === "front" ? depth / 2 + 0.003 : -(depth / 2 + 0.003),
-          ]}
-          rotation-y={faceSide === "back" ? Math.PI : 0}
-        >
-          {children}
-        </Html>
-      )}
-    </group>
-  );
-});
+        {faceSide && children && (
+          <Html
+            transform
+            wrapperClass="mix-blend-multiply"
+            distanceFactor={0.5}
+            pointerEvents="none"
+            position={[
+              PAGE_WIDTH / 2,
+              0,
+              faceSide === "front" ? depth / 2 + 0.003 : -(depth / 2 + 0.003),
+            ]}
+            rotation-y={faceSide === "back" ? Math.PI : 0}
+          >
+            {children}
+          </Html>
+        )}
+      </group>
+    );
+  },
+);
 
 /**
  * Single continuous hardback cover (back cover + spine + front cover) using a 3-bone SkinnedMesh.
@@ -191,8 +191,14 @@ const BookCover = ({
   registerCoverBones = null,
 }) => {
   const { invalidate } = useThree();
-  const { mesh, leatherMaterial, materials, outlineMesh, outlineMaterial, skeleton } =
-    useMemo(() => {
+  const {
+    mesh,
+    leatherMaterial,
+    materials,
+    outlineMesh,
+    outlineMaterial,
+    skeleton,
+  } = useMemo(() => {
     const halfSpine = SPINE_WIDTH / 2;
     const widthSegments = 48;
     const heightSegments = 3;
@@ -360,7 +366,10 @@ const BookCover = ({
       mats.push(frontMat);
     }
 
-    const skinnedMesh = new THREE.SkinnedMesh(geo, mats.length > 1 ? mats : mat);
+    const skinnedMesh = new THREE.SkinnedMesh(
+      geo,
+      mats.length > 1 ? mats : mat,
+    );
     skinnedMesh.castShadow = true;
     skinnedMesh.receiveShadow = true;
     skinnedMesh.raycast = noopRaycast;
@@ -411,7 +420,13 @@ const BookCover = ({
       wobble: sketchWobble,
     });
     invalidate();
-  }, [outlineMaterial, outlineThickness, sketchWobble, outlineColor, invalidate]);
+  }, [
+    outlineMaterial,
+    outlineThickness,
+    sketchWobble,
+    outlineColor,
+    invalidate,
+  ]);
 
   return (
     <>
@@ -422,7 +437,7 @@ const BookCover = ({
 };
 
 const INNER_PAGE_COUNT = TOTAL_PAGES - 2;
-const RENDER_LEAF_COUNT = 26;
+const RENDER_LEAF_COUNT = 14;
 const STACK_SPAN_WIDTH = (INNER_PAGE_COUNT - 1) * PAGE_DEPTH;
 const RENDER_LEAF_INDICES = Array.from(
   { length: RENDER_LEAF_COUNT },
@@ -678,14 +693,11 @@ const Book = ({
           </Page>
         );
       })}
-      {showHtml && endingStage !== "idle" && endingVideoSrc && (
-        <BookEndingSpread
-          key={`${replayKey}-${endingVideoSrc}`}
-          videoSrc={endingVideoSrc}
-          playing={endingStage === "video"}
-          onEnded={onEndingComplete}
-        />
-      )}
+      <BookEndingSpread
+        videoSrc={showHtml && endingStage !== "idle" ? endingVideoSrc : null}
+        playing={showHtml && endingStage === "video"}
+        onEnded={onEndingComplete}
+      />
     </group>
   );
 };
@@ -706,352 +718,352 @@ const BookSceneEnvironment = memo(
     tableColor = null,
     rugWidth = 1.2,
   }) => {
-  const { scene } = useGLTF("/book_scene_advanced.glb");
-  const { scene: r3fScene, gl, camera, invalidate } = useThree();
+    const { scene } = useGLTF("/book_scene_advanced.glb");
+    const { scene: r3fScene, gl, camera, invalidate } = useThree();
 
-  const {
-    sceneObject,
-    outlineEntries,
-    painterlyEntries,
-    wavePhaseUniform,
-    rugMaterial,
-    rugNode,
-    disposableMaterials,
-    disposableGeometries,
-  } = useMemo(() => {
-    const cloned = scene.clone(true);
-    cloned.updateMatrixWorld(true);
+    const {
+      sceneObject,
+      outlineEntries,
+      painterlyEntries,
+      wavePhaseUniform,
+      rugMaterial,
+      rugNode,
+      disposableMaterials,
+      disposableGeometries,
+    } = useMemo(() => {
+      const cloned = scene.clone(true);
+      cloned.updateMatrixWorld(true);
 
-    const sharedWavePhaseUniform = { value: 0 };
+      const sharedWavePhaseUniform = { value: 0 };
 
-    const entries = [];
-    const painterlyMats = [];
-    let rugMatRef = null;
-    let rugNodeRef = null;
-    const extraMaterials = [];
-    const extraGeometries = [];
-    const bboxSize = new THREE.Vector3();
+      const entries = [];
+      const painterlyMats = [];
+      let rugMatRef = null;
+      let rugNodeRef = null;
+      const extraMaterials = [];
+      const extraGeometries = [];
+      const bboxSize = new THREE.Vector3();
 
-    for (const node of cloned.children) {
-      if (node.isCamera) {
-        node.visible = false;
-        continue;
-      }
+      for (const node of cloned.children) {
+        if (node.isCamera) {
+          node.visible = false;
+          continue;
+        }
 
-      const objectName = node.userData?.name || node.name;
+        const objectName = node.userData?.name || node.name;
 
-      if (objectName === "Inkwell_Quills") {
-        node.position.set(-0.305, node.position.y, -0.465);
-        node.rotation.y += 0.52;
-      }
+        if (objectName === "Inkwell_Quills") {
+          node.position.set(-0.305, node.position.y, -0.465);
+          node.rotation.y += 0.52;
+        }
 
-      if (objectName === "Porcelain_Cup") {
-        node.position.x -= 0.045;
-        node.position.z -= 0.055;
-      }
+        if (objectName === "Porcelain_Cup") {
+          node.position.x -= 0.045;
+          node.position.z -= 0.055;
+        }
 
-      if (objectName === "Table_Side" || objectName === "Lamp") {
-        node.position.y -= 0.089;
-      }
+        if (objectName === "Table_Side" || objectName === "Lamp") {
+          node.position.y -= 0.089;
+        }
 
-      node.traverse((obj) => {
-        if (!obj.isMesh) return;
-        obj.raycast = noopRaycast;
+        node.traverse((obj) => {
+          if (!obj.isMesh) return;
+          obj.raycast = noopRaycast;
 
-        const matName = obj.material?.name;
-        if (matName === "Material" || matName === "Outline_White") {
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-          if (objectName === "Rug") {
-            const rugOutlineMat = new THREE.MeshBasicMaterial({
+          const matName = obj.material?.name;
+          if (matName === "Material" || matName === "Outline_White") {
+            obj.castShadow = false;
+            obj.receiveShadow = false;
+            if (objectName === "Rug") {
+              const rugOutlineMat = new THREE.MeshBasicMaterial({
+                color: OUTLINE_COLOR,
+                side: obj.material?.side ?? THREE.FrontSide,
+                toneMapped: false,
+                fog: false,
+              });
+              obj.material = rugOutlineMat;
+              extraMaterials.push(rugOutlineMat);
+              entries.push({ outlineMesh: obj, material: rugOutlineMat });
+              return;
+            }
+            addMiteredOutlineNormals(obj.geometry);
+            const outlineMat = createSketchOutlineMaterial({
               color: OUTLINE_COLOR,
+              thickness: SCENE_INVERTED_STROKE_BASE,
+              wobble: 0.75,
               side: obj.material?.side ?? THREE.FrontSide,
-              toneMapped: false,
-              fog: false,
             });
-            obj.material = rugOutlineMat;
-            extraMaterials.push(rugOutlineMat);
-            entries.push({ outlineMesh: obj, material: rugOutlineMat });
+            obj.material = outlineMat;
+            extraMaterials.push(outlineMat);
+            entries.push({
+              outlineMesh: obj,
+              material: outlineMat,
+              baseThickness: SCENE_INVERTED_STROKE_BASE,
+            });
             return;
           }
-          addMiteredOutlineNormals(obj.geometry);
-          const outlineMat = createSketchOutlineMaterial({
-            color: OUTLINE_COLOR,
-            thickness: SCENE_INVERTED_STROKE_BASE,
-            wobble: 0.75,
-            side: obj.material?.side ?? THREE.FrontSide,
-          });
-          obj.material = outlineMat;
-          extraMaterials.push(outlineMat);
-          entries.push({
-            outlineMesh: obj,
-            material: outlineMat,
-            baseThickness: SCENE_INVERTED_STROKE_BASE,
-          });
-          return;
-        }
 
-        if (objectName === "Rug") {
-          rugNodeRef = node;
-          obj.castShadow = false;
-          obj.receiveShadow = true;
-          const rugMat = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(SCENE_BASE_COLORS.Rug),
-            roughness: 0.92,
-            metalness: 0.0,
+          if (objectName === "Rug") {
+            rugNodeRef = node;
+            obj.castShadow = false;
+            obj.receiveShadow = true;
+            const rugMat = new THREE.MeshStandardMaterial({
+              color: new THREE.Color(SCENE_BASE_COLORS.Rug),
+              roughness: 0.92,
+              metalness: 0.0,
+              side: obj.material?.side ?? THREE.DoubleSide,
+            });
+            obj.material = rugMat;
+            rugMatRef = rugMat;
+            extraMaterials.push(rugMat);
+            return;
+          }
+
+          const geo = obj.geometry;
+          if (!geo.boundingBox) geo.computeBoundingBox();
+          geo.boundingBox.getSize(bboxSize);
+
+          const isPurple = matName === "Material-Purple";
+          const rampStops =
+            PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP;
+          const painterlyMat = createPainterlySceneMaterial({
             side: obj.material?.side ?? THREE.DoubleSide,
+            bboxMin: geo.boundingBox.min,
+            bboxSize,
+            rampStops,
+            waveWarp: isPurple ? 0.24 : 0.08,
+            wavePhaseUniform: sharedWavePhaseUniform,
+            ...(isPurple && {
+              gaborScale: 1.65,
+              gaborFrequency: 2.8,
+              gaborOffsetScale: 1.1,
+            }),
           });
-          obj.material = rugMat;
-          rugMatRef = rugMat;
-          extraMaterials.push(rugMat);
-          return;
+          obj.material = painterlyMat;
+          painterlyMats.push({ objectName, matName, material: painterlyMat });
+          extraMaterials.push(painterlyMat);
+          obj.castShadow =
+            objectName !== "Bookshelf_1" && objectName !== "Bookshelf_2";
+          obj.receiveShadow = true;
+        });
+
+        if (objectName === "Table_Main") {
+          const shadowCatcherGeo = new THREE.CircleGeometry(0.52, 48);
+          const shadowCatcherMat = new THREE.ShadowMaterial({
+            color: "#2f2238",
+            opacity: 0.11,
+            transparent: true,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          });
+          const shadowCatcher = new THREE.Mesh(
+            shadowCatcherGeo,
+            shadowCatcherMat,
+          );
+          shadowCatcher.position.set(0, 0.2195, 0);
+          shadowCatcher.rotation.x = -Math.PI / 2;
+          shadowCatcher.receiveShadow = true;
+          shadowCatcher.castShadow = false;
+          shadowCatcher.raycast = noopRaycast;
+          shadowCatcher.renderOrder = 1;
+          node.add(shadowCatcher);
+          extraGeometries.push(shadowCatcherGeo);
+          extraMaterials.push(shadowCatcherMat);
         }
+      }
 
-        const geo = obj.geometry;
-        if (!geo.boundingBox) geo.computeBoundingBox();
-        geo.boundingBox.getSize(bboxSize);
+      return {
+        sceneObject: cloned,
+        outlineEntries: entries,
+        painterlyEntries: painterlyMats,
+        wavePhaseUniform: sharedWavePhaseUniform,
+        rugMaterial: rugMatRef,
+        rugNode: rugNodeRef,
+        disposableMaterials: extraMaterials,
+        disposableGeometries: extraGeometries,
+      };
+    }, [scene]);
 
-        const isPurple = matName === "Material-Purple";
-        const rampStops =
-          PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP;
-        const painterlyMat = createPainterlySceneMaterial({
-          side: obj.material?.side ?? THREE.DoubleSide,
-          bboxMin: geo.boundingBox.min,
-          bboxSize,
-          rampStops,
-          waveWarp: isPurple ? 0.24 : 0.08,
-          wavePhaseUniform: sharedWavePhaseUniform,
-          ...(isPurple && {
-            gaborScale: 1.65,
-            gaborFrequency: 2.8,
-            gaborOffsetScale: 1.1,
-          }),
+    useEffect(() => {
+      const bakedMaps = bakeSceneShaderMaps(gl);
+      if (bakedMaps) {
+        for (const { matName, material } of painterlyEntries) {
+          const gaborEntry =
+            matName === "Material-Purple"
+              ? bakedMaps.purpleGabor
+              : bakedMaps.propGabor;
+          if (gaborEntry) {
+            setPainterlyGaborMap(
+              material,
+              gaborEntry.texture,
+              gaborEntry.domainMin,
+              gaborEntry.domainSize,
+            );
+          }
+        }
+      }
+      precompileSceneShaders(gl, r3fScene, camera);
+      refreshShadowMap(gl);
+      invalidate();
+      return () => {
+        for (const { material } of painterlyEntries) {
+          setPainterlyGaborMap(material, null);
+        }
+        bakedMaps?.dispose();
+      };
+    }, [camera, gl, invalidate, painterlyEntries, r3fScene, sceneObject]);
+
+    useLayoutEffect(() => {
+      refreshShadowMap(gl);
+      invalidate();
+    }, [gl, sceneObject, invalidate]);
+
+    useEffect(() => {
+      return () => {
+        for (const extraGeo of disposableGeometries) {
+          extraGeo.dispose();
+        }
+        for (const extraMat of disposableMaterials) {
+          extraMat.dispose();
+        }
+      };
+    }, [disposableGeometries, disposableMaterials]);
+
+    useEffect(() => {
+      updateRugWidth(rugNode, rugWidth);
+    }, [rugNode, rugWidth]);
+
+    useGSAP(
+      () => {
+        if (
+          !started ||
+          (isAnimComplete && !reversing && !isOrbitActive) ||
+          painterlyEntries.length === 0
+        ) {
+          return undefined;
+        }
+        const waveProxy = { phase: wavePhaseUniform.value };
+        const tween = gsap.to(waveProxy, {
+          phase: waveProxy.phase + Math.PI * 2,
+          duration: 400,
+          repeat: -1,
+          ease: "none",
+          onUpdate: () => {
+            wavePhaseUniform.value = waveProxy.phase;
+            invalidate();
+          },
         });
-        obj.material = painterlyMat;
-        painterlyMats.push({ objectName, matName, material: painterlyMat });
-        extraMaterials.push(painterlyMat);
-        obj.castShadow =
-          objectName !== "Bookshelf_1" && objectName !== "Bookshelf_2";
-        obj.receiveShadow = true;
-      });
+        return () => {
+          tween.kill();
+        };
+      },
+      {
+        dependencies: [
+          started,
+          painterlyEntries,
+          wavePhaseUniform,
+          isAnimComplete,
+          reversing,
+          isOrbitActive,
+          invalidate,
+        ],
+      },
+    );
 
-      if (objectName === "Table_Main") {
-        const shadowCatcherGeo = new THREE.CircleGeometry(0.52, 48);
-        const shadowCatcherMat = new THREE.ShadowMaterial({
-          color: "#2f2238",
-          opacity: 0.11,
-          transparent: true,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        });
-        const shadowCatcher = new THREE.Mesh(
-          shadowCatcherGeo,
-          shadowCatcherMat,
+    const tableColorProxyRef = useRef(
+      new THREE.Color(SCENE_BASE_COLORS["Material-Purple"]),
+    );
+
+    useEffect(() => {
+      if (rugMaterial && objectColors.Rug) {
+        updateMaterialColor(rugMaterial, objectColors.Rug);
+      }
+      for (const { objectName, matName, material } of painterlyEntries) {
+        if (objectName === "Table_Main") continue;
+        const baseColor = objectColors[matName];
+        if (!baseColor) continue;
+        updatePainterlyMaterialRamp(
+          material,
+          baseColor,
+          PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP,
         );
-        shadowCatcher.position.set(0, 0.2195, 0);
-        shadowCatcher.rotation.x = -Math.PI / 2;
-        shadowCatcher.receiveShadow = true;
-        shadowCatcher.castShadow = false;
-        shadowCatcher.raycast = noopRaycast;
-        shadowCatcher.renderOrder = 1;
-        node.add(shadowCatcher);
-        extraGeometries.push(shadowCatcherGeo);
-        extraMaterials.push(shadowCatcherMat);
       }
-    }
+      invalidate();
+    }, [objectColors, painterlyEntries, rugMaterial, invalidate]);
 
-    return {
-      sceneObject: cloned,
-      outlineEntries: entries,
-      painterlyEntries: painterlyMats,
-      wavePhaseUniform: sharedWavePhaseUniform,
-      rugMaterial: rugMatRef,
-      rugNode: rugNodeRef,
-      disposableMaterials: extraMaterials,
-      disposableGeometries: extraGeometries,
-    };
-  }, [scene]);
-
-  useEffect(() => {
-    const bakedMaps = bakeSceneShaderMaps(gl);
-    if (bakedMaps) {
-      for (const { matName, material } of painterlyEntries) {
-        const gaborEntry =
-          matName === "Material-Purple"
-            ? bakedMaps.purpleGabor
-            : bakedMaps.propGabor;
-        if (gaborEntry) {
-          setPainterlyGaborMap(
-            material,
-            gaborEntry.texture,
-            gaborEntry.domainMin,
-            gaborEntry.domainSize,
-          );
+    useGSAP(
+      () => {
+        const targetHex =
+          tableColor ??
+          objectColors["Material-Purple"] ??
+          SCENE_BASE_COLORS["Material-Purple"];
+        const target = new THREE.Color(targetHex);
+        if (
+          Math.abs(tableColorProxyRef.current.r - target.r) < 1e-4 &&
+          Math.abs(tableColorProxyRef.current.g - target.g) < 1e-4 &&
+          Math.abs(tableColorProxyRef.current.b - target.b) < 1e-4
+        ) {
+          return undefined;
         }
-      }
-    }
-    precompileSceneShaders(gl, r3fScene, camera);
-    refreshShadowMap(gl);
-    invalidate();
-    return () => {
-      for (const { material } of painterlyEntries) {
-        setPainterlyGaborMap(material, null);
-      }
-      bakedMaps?.dispose();
-    };
-  }, [camera, gl, invalidate, painterlyEntries, r3fScene, sceneObject]);
-
-  useLayoutEffect(() => {
-    refreshShadowMap(gl);
-    invalidate();
-  }, [gl, sceneObject, invalidate]);
-
-  useEffect(() => {
-    return () => {
-      for (const extraGeo of disposableGeometries) {
-        extraGeo.dispose();
-      }
-      for (const extraMat of disposableMaterials) {
-        extraMat.dispose();
-      }
-    };
-  }, [disposableGeometries, disposableMaterials]);
-
-  useEffect(() => {
-    updateRugWidth(rugNode, rugWidth);
-  }, [rugNode, rugWidth]);
-
-  useGSAP(
-    () => {
-      if (
-        !started ||
-        (isAnimComplete && !reversing && !isOrbitActive) ||
-        painterlyEntries.length === 0
-      ) {
-        return undefined;
-      }
-      const waveProxy = { phase: wavePhaseUniform.value };
-      const tween = gsap.to(waveProxy, {
-        phase: waveProxy.phase + Math.PI * 2,
-        duration: 400,
-        repeat: -1,
-        ease: "none",
-        onUpdate: () => {
-          wavePhaseUniform.value = waveProxy.phase;
+        const applyTableColor = (colorValue = tableColorProxyRef.current) => {
+          for (const { objectName, matName, material } of painterlyEntries) {
+            if (objectName !== "Table_Main") continue;
+            updatePainterlyMaterialRamp(
+              material,
+              colorValue,
+              PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP,
+            );
+          }
           invalidate();
-        },
+        };
+
+        const tween = gsap.to(tableColorProxyRef.current, {
+          r: target.r,
+          g: target.g,
+          b: target.b,
+          duration: 0.45,
+          ease: "power2.out",
+          onUpdate: () => applyTableColor(tableColorProxyRef.current),
+          onComplete: () => {
+            tableColorProxyRef.current.copy(target);
+            applyTableColor(targetHex);
+          },
+        });
+
+        return () => {
+          tween.kill();
+        };
+      },
+      {
+        dependencies: [
+          tableColor,
+          objectColors["Material-Purple"],
+          painterlyEntries,
+          invalidate,
+        ],
+      },
+    );
+
+    useEffect(() => {
+      updateSceneOutlines(outlineEntries, {
+        enabled: outlineEnabled,
+        color: outlineColor,
+        thicknessScale: outlineThickness,
+        wobble: sketchWobble,
       });
-      return () => {
-        tween.kill();
-      };
-    },
-    {
-      dependencies: [
-        started,
-        painterlyEntries,
-        wavePhaseUniform,
-        isAnimComplete,
-        reversing,
-        isOrbitActive,
-        invalidate,
-      ],
-    },
-  );
+    }, [
+      outlineEntries,
+      outlineEnabled,
+      outlineThickness,
+      sketchWobble,
+      outlineColor,
+    ]);
 
-  const tableColorProxyRef = useRef(
-    new THREE.Color(SCENE_BASE_COLORS["Material-Purple"]),
-  );
-
-  useEffect(() => {
-    if (rugMaterial && objectColors.Rug) {
-      updateMaterialColor(rugMaterial, objectColors.Rug);
-    }
-    for (const { objectName, matName, material } of painterlyEntries) {
-      if (objectName === "Table_Main") continue;
-      const baseColor = objectColors[matName];
-      if (!baseColor) continue;
-      updatePainterlyMaterialRamp(
-        material,
-        baseColor,
-        PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP,
-      );
-    }
-    invalidate();
-  }, [objectColors, painterlyEntries, rugMaterial, invalidate]);
-
-  useGSAP(
-    () => {
-      const targetHex =
-        tableColor ??
-        objectColors["Material-Purple"] ??
-        SCENE_BASE_COLORS["Material-Purple"];
-      const target = new THREE.Color(targetHex);
-      if (
-        Math.abs(tableColorProxyRef.current.r - target.r) < 1e-4 &&
-        Math.abs(tableColorProxyRef.current.g - target.g) < 1e-4 &&
-        Math.abs(tableColorProxyRef.current.b - target.b) < 1e-4
-      ) {
-        return undefined;
-      }
-      const applyTableColor = () => {
-        const hex = `#${tableColorProxyRef.current.getHexString()}`;
-        for (const { objectName, matName, material } of painterlyEntries) {
-          if (objectName !== "Table_Main") continue;
-          updatePainterlyMaterialRamp(
-            material,
-            hex,
-            PAINTERLY_MATERIAL_RAMPS[matName] ?? PURPLE_PAINTERLY_RAMP,
-          );
-        }
-        invalidate();
-      };
-
-      const tween = gsap.to(tableColorProxyRef.current, {
-        r: target.r,
-        g: target.g,
-        b: target.b,
-        duration: 0.45,
-        ease: "power2.out",
-        onUpdate: applyTableColor,
-        onComplete: () => {
-          tableColorProxyRef.current.copy(target);
-          applyTableColor();
-        },
-      });
-
-      return () => {
-        tween.kill();
-      };
-    },
-    {
-      dependencies: [
-        tableColor,
-        objectColors["Material-Purple"],
-        painterlyEntries,
-        invalidate,
-      ],
-    },
-  );
-
-  useEffect(() => {
-    updateSceneOutlines(outlineEntries, {
-      enabled: outlineEnabled,
-      color: outlineColor,
-      thicknessScale: outlineThickness,
-      wobble: sketchWobble,
-    });
-  }, [
-    outlineEntries,
-    outlineEnabled,
-    outlineThickness,
-    sketchWobble,
-    outlineColor,
-  ]);
-
-  return <primitive object={sceneObject} />;
-});
+    return <primitive object={sceneObject} />;
+  },
+);
 
 useGLTF.preload("/book_scene_advanced.glb");
 
@@ -1218,10 +1230,28 @@ const SceneController = ({
     invalidate();
   }, [gl, invalidate, shadowAnimated, shadowTriggerKey, invalidateKey]);
 
+  useEffect(() => {
+    const canvas = gl?.domElement;
+    if (!canvas) return undefined;
+
+    const handleContextLost = (event) => {
+      event.preventDefault();
+    };
+    const handleContextRestored = () => {
+      refreshShadowMap(gl);
+      invalidate();
+    };
+
+    canvas.addEventListener("webglcontextlost", handleContextLost);
+    canvas.addEventListener("webglcontextrestored", handleContextRestored);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", handleContextLost);
+      canvas.removeEventListener("webglcontextrestored", handleContextRestored);
+    };
+  }, [gl, invalidate]);
+
   return null;
 };
-
-RectAreaLightUniformsLib.init();
 
 /**
  * Transitions the scene background from the original light paper color to the
@@ -1309,37 +1339,6 @@ const CENTER_SPOT_DEFAULT_INTENSITY = 0;
 const DIR_LIGHT_DEFAULT_INTENSITY = 0.62;
 
 /**
- * Orients a Three.js RectAreaLight so its local -Z emission axis aims at `target`.
- */
-const AimedRectAreaLight = ({
-  lightRef = null,
-  position,
-  target = SCENE_LIGHT_AIM_TARGET,
-  width,
-  height,
-  intensity,
-  color,
-}) => {
-  const internalRef = useRef(null);
-  const resolvedRef = lightRef ?? internalRef;
-
-  useLayoutEffect(() => {
-    resolvedRef.current?.lookAt(target[0], target[1], target[2]);
-  }, [position, target, resolvedRef]);
-
-  return (
-    <rectAreaLight
-      ref={resolvedRef}
-      position={position}
-      width={width}
-      height={height}
-      intensity={intensity}
-      color={color}
-    />
-  );
-};
-
-/**
  * Aims the overhead spotlight straight down through the center of the table and rug.
  */
 const CenterSpotLight = ({ lightRef = null, intensity }) => {
@@ -1368,30 +1367,40 @@ const CenterSpotLight = ({ lightRef = null, intensity }) => {
         color="#fff7ec"
         visible={intensity > 0}
         castShadow={intensity > 0}
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
+        shadow-mapSize-width={512}
+        shadow-mapSize-height={512}
         shadow-camera-near={0.5}
         shadow-camera-far={7}
         shadow-bias={-0.0002}
         shadow-normalBias={0.002}
-        shadow-radius={5.5}
+        shadow-radius={4}
       />
     </>
   );
 };
+
+// Matches the diffuse tabletop irradiance of the previous 3.6x2.4 / 3.2x2.4 area lights without LTC lookups.
+const AREA1_DIR_SCALE = 0.747;
+const AREA2_DIR_SCALE = 0.717;
 
 const SceneLights = ({
   area1Intensity,
   area2Intensity,
   centerSpotIntensity,
 }) => {
+  const fillTarget = useMemo(() => {
+    const obj = new THREE.Object3D();
+    obj.position.set(...SCENE_LIGHT_AIM_TARGET);
+    return obj;
+  }, []);
+
   return (
     <>
-      <AimedRectAreaLight
+      <primitive object={fillTarget} />
+      <directionalLight
         position={[-0.7, 2.7, 1.5]}
-        width={3.6}
-        height={2.4}
-        intensity={area1Intensity}
+        target={fillTarget}
+        intensity={area1Intensity * AREA1_DIR_SCALE}
         color="#fff4e4"
       />
       <directionalLight
@@ -1399,8 +1408,8 @@ const SceneLights = ({
         intensity={DIR_LIGHT_DEFAULT_INTENSITY}
         color="#fff4e4"
         castShadow
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
+        shadow-mapSize-width={512}
+        shadow-mapSize-height={512}
         shadow-camera-near={0.5}
         shadow-camera-far={7}
         shadow-camera-left={-1.4}
@@ -1409,13 +1418,12 @@ const SceneLights = ({
         shadow-camera-bottom={-1.4}
         shadow-bias={-0.0006}
         shadow-normalBias={0.012}
-        shadow-radius={5.5}
+        shadow-radius={4}
       />
-      <AimedRectAreaLight
+      <directionalLight
         position={[1.3, 2.4, -1.8]}
-        width={3.2}
-        height={2.4}
-        intensity={area2Intensity}
+        target={fillTarget}
+        intensity={area2Intensity * AREA2_DIR_SCALE}
         color="#eef3ff"
       />
       <CenterSpotLight intensity={centerSpotIntensity} />
@@ -1931,10 +1939,7 @@ const App = () => {
       .add(state, "skyCloudElevation", 0, 1, 0.01)
       .name("Cloud Elevation")
       .onChange(update);
-    skyFolder
-      .add(state, "skyShowSunDisc")
-      .name("Sun Disc")
-      .onChange(update);
+    skyFolder.add(state, "skyShowSunDisc").name("Sun Disc").onChange(update);
     skyFolder
       .addColor(state, "skyTintColor")
       .name("Tint Color")
@@ -2056,27 +2061,17 @@ const App = () => {
   );
 
   const blurSpan = Math.max(5, params.radialBlurEnd - params.radialBlurStart);
-  const radialBlurLayers = useMemo(() => {
-    if (!params.radialBlurEnabled || params.radialBlurAmount <= 0) return [];
-    const layers = [
-      {
-        blur: Math.round((params.radialBlurAmount / 3) * 10) / 10,
-        start: params.radialBlurStart,
-        end: Math.round(params.radialBlurStart + blurSpan * 0.68),
-      },
-      {
-        blur: params.radialBlurAmount,
-        start: Math.round(params.radialBlurStart + blurSpan * 0.23),
-        end: params.radialBlurStart + blurSpan,
-      },
-    ];
-    return layers.map((layer) => {
-      const mask = `radial-gradient(ellipse at center, transparent ${layer.start}%, black ${layer.end}%)`;
-      return {
-        blur: layer.blur,
-        mask,
-      };
-    });
+  const radialBlurStyle = useMemo(() => {
+    if (!params.radialBlurEnabled || params.radialBlurAmount <= 0) return null;
+    const endPct = params.radialBlurStart + blurSpan;
+    const mask = `radial-gradient(ellipse at center, transparent ${params.radialBlurStart}%, rgba(0, 0, 0, 0.35) ${Math.round(params.radialBlurStart + blurSpan * 0.45)}%, black ${endPct}%)`;
+    return {
+      backdropFilter: `blur(${params.radialBlurAmount}px)`,
+      WebkitBackdropFilter: `blur(${params.radialBlurAmount}px)`,
+      maskImage: mask,
+      WebkitMaskImage: mask,
+      contain: "strict",
+    };
   }, [
     params.radialBlurEnabled,
     params.radialBlurAmount,
@@ -2106,7 +2101,7 @@ const App = () => {
       <Canvas
         frameloop={isRenderingActive ? "always" : "demand"}
         dpr={[1, 1.5]}
-        shadows="percentage"
+        shadows="soft"
         gl={{ powerPreference: "high-performance", antialias: true }}
         camera={{ position: DEFAULT_CAMERA_POSITION, fov: 75 }}
         style={{ background: "transparent" }}
@@ -2161,7 +2156,9 @@ const App = () => {
         <OrbitControls
           makeDefault
           enabled={params.orbitEnabled && !isCameraScripted}
-          target={params.isIntroStarted ? CAMERA_TARGET : CAMERA_OVERHEAD_TARGET}
+          target={
+            params.isIntroStarted ? CAMERA_TARGET : CAMERA_OVERHEAD_TARGET
+          }
           onStart={handleOrbitStart}
           onEnd={handleOrbitEnd}
         />
@@ -2231,22 +2228,13 @@ const App = () => {
           )}
         </Suspense>
       </Canvas>
-      {radialBlurLayers.map((layer, index) => (
+      {radialBlurStyle && (
         <div
-          key={index}
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
-          style={{
-            backdropFilter: `blur(${layer.blur}px)`,
-            WebkitBackdropFilter: `blur(${layer.blur}px)`,
-            maskImage: layer.mask,
-            WebkitMaskImage: layer.mask,
-            willChange: "backdrop-filter",
-            transform: "translateZ(0)",
-            contain: "strict",
-          }}
+          style={radialBlurStyle}
         />
-      ))}
+      )}
     </main>
   );
 };

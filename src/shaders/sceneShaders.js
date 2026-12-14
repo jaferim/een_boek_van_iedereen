@@ -365,16 +365,16 @@ const TONE_BASE_TEMP = new THREE.Color();
  */
 export const updatePainterlyMaterialRamp = (
   material,
-  baseHex,
+  baseColorOrHex,
   defaultRampStops,
 ) => {
   const rampColors = material?.userData?.painterlyRampColors;
-  if (!rampColors || !baseHex) return;
+  if (!rampColors || !baseColorOrHex) return;
 
   if (
-    typeof baseHex === "string" &&
+    typeof baseColorOrHex === "string" &&
     defaultRampStops &&
-    defaultRampStops[3]?.color?.toLowerCase() === baseHex.toLowerCase()
+    defaultRampStops[3]?.color?.toLowerCase() === baseColorOrHex.toLowerCase()
   ) {
     for (let i = 0; i < 6; i++) {
       rampColors[i].set(
@@ -385,7 +385,10 @@ export const updatePainterlyMaterialRamp = (
     return;
   }
 
-  TONE_BASE_TEMP.set(baseHex).getHSL(TONE_HSL_TEMP);
+  const baseColor = baseColorOrHex.isColor
+    ? baseColorOrHex
+    : TONE_BASE_TEMP.set(baseColorOrHex);
+  baseColor.getHSL(TONE_HSL_TEMP);
   const { h, s, l } = TONE_HSL_TEMP;
   const lightnessStops = [
     l * 0.48,

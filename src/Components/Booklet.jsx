@@ -26,29 +26,29 @@ import {
 const BOOKLET_DEPTH = PAGE_DEPTH * 0.15;
 const BOOKLET_CREASE_HALF = BOOKLET_DEPTH * 0.5;
 const BOOKLET_FRONT_TEXTURE_PATH = "/booklet/FRONT.png";
+const BOOKLET_INNER_TEXTURE_PATH = "/booklet/INNER.png";
 const BOOKLET_OUTLINE_BASE = new THREE.Vector3(0.006, 0.006, 0.00025);
 
+// Keeps the back panel flat and stationary on the left side of the table while the
+// front cover hinges from closed (+PI, z = BOOKLET_DEPTH..2*BOOKLET_DEPTH) to flat open (0).
 const applyBookletOpenness = (mesh, outlineMesh, skeleton, openness) => {
-  const fold = (1 - openness) * (Math.PI / 2);
-  const closedLiftZ = BOOKLET_CREASE_HALF * Math.sin(fold);
-  const closedOffsetX =
-    BOOKLET_CREASE_HALF * (1 - Math.cos(fold)) -
-    PAGE_WIDTH * 0.5 * (1 - openness);
+  const foldAngle = (1 - openness) * Math.PI;
+  const xOffset = -PAGE_WIDTH * 0.5;
 
-  mesh.position.set(closedOffsetX, 0, closedLiftZ);
-  mesh.rotation.y = fold;
+  mesh.position.set(xOffset, 0, 0);
+  mesh.rotation.y = 0;
   if (outlineMesh) {
-    outlineMesh.position.set(closedOffsetX, 0, closedLiftZ);
-    outlineMesh.rotation.y = fold;
+    outlineMesh.position.set(xOffset, 0, 0);
+    outlineMesh.rotation.y = 0;
   }
-  skeleton.bones[1].rotation.y = -fold;
-  skeleton.bones[2].rotation.y = fold;
+  skeleton.bones[1].rotation.y = 0;
+  skeleton.bones[2].rotation.y = foldAngle;
 };
 
 /**
  * Foldable, passport-size booklet SkinnedMesh matching the book's page dimensions
- * (`PAGE_WIDTH` x `PAGE_HEIGHT`), using the same paper texture as the book pages
- * and `FRONT.png` on the front panel, rendered in a closed position with no page bend.
+ * (`PAGE_WIDTH` x `PAGE_HEIGHT`), using `FRONT.png` on the closed top cover and
+ * `INNER.png` mapped across both open interior faces.
  */
 export const Booklet = ({
   openness = 0,
@@ -59,13 +59,21 @@ export const Booklet = ({
   outlineColor = OUTLINE_COLOR,
 }) => {
   const paperTextures = useTexture(PAPER_TEXTURE_PATHS, configurePaperTextures);
-  const frontTexture = useTexture(BOOKLET_FRONT_TEXTURE_PATH, (tex) => {
+  const configureBookletSpreadTex = useCallback((tex) => {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = MAX_TEXTURE_ANISOTROPY;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
-  });
+  }, []);
+  const frontTexture = useTexture(
+    BOOKLET_FRONT_TEXTURE_PATH,
+    configureBookletSpreadTex,
+  );
+  const innerTexture = useTexture(
+    BOOKLET_INNER_TEXTURE_PATH,
+    configureBookletSpreadTex,
+  );
 
   const { mesh, outlineMesh, outlineMaterial, skeleton, materials } =
     useMemo(() => {
@@ -78,7 +86,7 @@ export const Booklet = ({
           1,
           1,
         );
-        box.translate(offsetX, 0, 0);
+        box.translate(offsetX, 0, BOOKLET_CREASE_HALF);
         const nonIndexed = box.toNonIndexed();
         box.dispose();
         addMiteredOutlineNormals(nonIndexed);
@@ -122,10 +130,12 @@ export const Booklet = ({
       );
 
       const norm = geo.attributes.normal;
+      const uvAttr = geo.attributes.uv;
       const triCount = totalCount / 3;
 
       const paperIndices = [];
       const frontIndices = [];
+      const innerIndices = [];
       const skinIndices = new Array(totalCount * 4).fill(0);
       const skinWeights = new Array(totalCount * 4).fill(0);
 
@@ -144,16 +154,28 @@ export const Booklet = ({
 
         if (nz < -0.5 && isLeftPanel) {
           frontIndices.push(i0, i1, i2);
+        } else if (nz > 0.5) {
+          // Remap each interior panel half onto the shared 2-page INNER.png spread ([0..0.5] left, [0.5..1] right)
+          for (const idx of [i0, i1, i2]) {
+            const u = uvAttr.getX(idx);
+            uvAttr.setX(idx, isLeftPanel ? u * 0.5 : 0.5 + u * 0.5);
+          }
+          innerIndices.push(i0, i1, i2);
         } else {
           paperIndices.push(i0, i1, i2);
         }
       }
 
-      const orderedIndex = [...paperIndices, ...frontIndices];
+      const orderedIndex = [...paperIndices, ...frontIndices, ...innerIndices];
       geo.setIndex(orderedIndex);
       geo.clearGroups();
       geo.addGroup(0, paperIndices.length, 0);
       geo.addGroup(paperIndices.length, frontIndices.length, 1);
+      geo.addGroup(
+        paperIndices.length + frontIndices.length,
+        innerIndices.length,
+        2,
+      );
 
       geo.setAttribute(
         "skinIndex",
@@ -167,8 +189,8 @@ export const Booklet = ({
       const boneCenter = new THREE.Bone();
       const boneRight = new THREE.Bone();
       const boneLeft = new THREE.Bone();
-      boneRight.position.set(BOOKLET_CREASE_HALF, 0, 0);
-      boneLeft.position.set(-BOOKLET_CREASE_HALF, 0, 0);
+      boneRight.position.set(0, 0, 0);
+      boneLeft.position.set(0, 0, BOOKLET_DEPTH);
       boneCenter.add(boneRight);
       boneCenter.add(boneLeft);
 
@@ -197,7 +219,19 @@ export const Booklet = ({
         normalScale: new THREE.Vector2(0.35, 0.35),
       });
 
-      const mats = [paperMat, frontMat];
+      const innerMat = new THREE.MeshStandardMaterial({
+        map: innerTexture,
+        emissiveMap: innerTexture,
+        emissive: "#ffffff",
+        emissiveIntensity: 0.24,
+        normalMap: paperTextures.normalMap,
+        roughnessMap: paperTextures.roughnessMap,
+        color: "#f5f5f5",
+        roughness: 0.9,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+      });
+
+      const mats = [paperMat, frontMat, innerMat];
       const skinnedMesh = new THREE.SkinnedMesh(geo, mats);
       skinnedMesh.castShadow = true;
       skinnedMesh.receiveShadow = true;
@@ -220,7 +254,7 @@ export const Booklet = ({
         skeleton: skel,
         materials: mats,
       };
-    }, [paperTextures, frontTexture]);
+    }, [paperTextures, frontTexture, innerTexture]);
 
   const applyOpenness = useCallback(
     (nextOpenness) => {

@@ -469,12 +469,12 @@ export const useCrowdWebcam = ({
         const videoConstraint = settings.deviceId
           ? {
               deviceId: { exact: settings.deviceId },
-              width: { ideal: 640 },
-              height: { ideal: 360 },
+              width: { ideal: WORK_WIDTH },
+              height: { ideal: WORK_HEIGHT },
             }
           : {
-              width: { ideal: 640 },
-              height: { ideal: 360 },
+              width: { ideal: WORK_WIDTH },
+              height: { ideal: WORK_HEIGHT },
             };
 
         try {
@@ -489,7 +489,7 @@ export const useCrowdWebcam = ({
               firstErr?.name === "NotFoundError")
           ) {
             stream = await navigator.mediaDevices.getUserMedia({
-              video: { width: { ideal: 640 }, height: { ideal: 360 } },
+              video: { width: { ideal: WORK_WIDTH }, height: { ideal: WORK_HEIGHT } },
               audio: false,
             });
           } else {

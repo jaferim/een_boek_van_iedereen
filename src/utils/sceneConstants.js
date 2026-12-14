@@ -44,6 +44,7 @@ export const SCENE_BASE_COLORS = {
 
 export const BOOK_TABLE_SCALE = 0.25;
 export const BOOKLET_TABLE_SCALE = BOOK_TABLE_SCALE * 0.78;
+export const BOOKLET_CTA_RIGHT_SHIFT = 0.045;
 export const TABLE_CENTER_XZ = [-0.015, -0.21];
 export const TABLE_TOP_Y = 0.4302;
 export const COVER_OUTLINE_BASE = new THREE.Vector3(0.008, 0.008, 0.004);
@@ -61,8 +62,8 @@ export const CAMERA_TARGET = [
 ];
 export const CAMERA_OVERHEAD_TARGET = [0.1549, -0.4236, 0.3285];
 export const DEFAULT_CAMERA_POSITION = [2.6443, 2.75, 2.0301];
-const CAMERA_CLOSE_HEIGHT = 0.32;
-const CAMERA_CLOSE_TILT = 0.0001;
+export const CAMERA_CLOSE_HEIGHT = 0.32;
+export const CAMERA_CLOSE_TILT = 0.0001;
 export const CAMERA_CLOSE_VECTOR = new THREE.Vector3(
   TABLE_CENTER_XZ[0] + Math.sin(BOOK_ROTATION_Z) * CAMERA_CLOSE_TILT,
   TABLE_TOP_Y + CAMERA_CLOSE_HEIGHT,
@@ -82,7 +83,7 @@ export const PAGE_BONE2_POS = 0.65 * PAGE_WIDTH;
 export const MAX_TEXTURE_ANISOTROPY = 4;
 export const BEGINNING_SCENE_LINGER = 4;
 export const SVG_HTML_DISTANCE = 0.6;
-export const REVERSE_ZOOM_DELAY = 12.5;
+export const REVERSE_ZOOM_DELAY = 14.5;
 export const CAMERA_REVERSE_DURATION = 3.8;
 export const BOOKLET_FADE_DELAY = REVERSE_ZOOM_DELAY + CAMERA_REVERSE_DURATION;
 export const BOOKLET_FADE_DURATION = 1.0;
