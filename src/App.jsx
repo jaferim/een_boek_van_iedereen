@@ -1433,6 +1433,41 @@ const SceneLights = ({
 
 const HUD_STORAGE_KEY = "ebvi-camera-hud-open-v1";
 
+const getFullscreenElement = () =>
+  document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
+
+/**
+ * Invokes a fullscreen DOM method safely across standard/webkit browsers,
+ * ignoring Promise rejections when blocked outside user gestures.
+ */
+const invokeFullscreenMethod = (fn, ctx) => {
+  if (typeof fn !== "function") return;
+  try {
+    const result = fn.call(ctx);
+    if (result && typeof result.catch === "function") {
+      result.catch(() => {});
+    }
+  } catch {
+    // Ignore synchronous fullscreen rejections
+  }
+};
+
+const requestFullscreenSafe = (target) => {
+  if (!target || getFullscreenElement()) return;
+  invokeFullscreenMethod(
+    target.requestFullscreen ?? target.webkitRequestFullscreen,
+    target,
+  );
+};
+
+const exitFullscreenSafe = () => {
+  if (!getFullscreenElement()) return;
+  invokeFullscreenMethod(
+    document.exitFullscreen ?? document.webkitExitFullscreen,
+    document,
+  );
+};
+
 const loadSavedHudOpen = () => {
   try {
     return localStorage.getItem(HUD_STORAGE_KEY) === "true";
@@ -1994,6 +2029,20 @@ const App = () => {
       .name("Crowd Tracking")
       .onChange((value) => crowdActionsRef.current.setTracking(value));
 
+    let didAutoFullscreen = false;
+    requestFullscreenSafe(document.documentElement);
+
+    const handleFirstClick = () => {
+      if (didAutoFullscreen) return;
+      didAutoFullscreen = true;
+      window.removeEventListener("click", handleFirstClick, { capture: true });
+      requestFullscreenSafe(document.documentElement);
+    };
+    window.addEventListener("click", handleFirstClick, {
+      capture: true,
+      passive: true,
+    });
+
     const handleKeyDown = (event) => {
       if (
         event.metaKey ||
@@ -2005,6 +2054,25 @@ const App = () => {
       ) {
         return;
       }
+      if (event.key === "f" || event.key === "F") {
+        didAutoFullscreen = true;
+        window.removeEventListener("click", handleFirstClick, {
+          capture: true,
+        });
+        if (getFullscreenElement()) {
+          exitFullscreenSafe();
+        } else {
+          requestFullscreenSafe(document.documentElement);
+        }
+        return;
+      }
+      if (!didAutoFullscreen) {
+        didAutoFullscreen = true;
+        window.removeEventListener("click", handleFirstClick, {
+          capture: true,
+        });
+        requestFullscreenSafe(document.documentElement);
+      }
       if (event.key === "c" || event.key === "C") {
         crowdActionsRef.current.openCalibration();
       }
@@ -2014,6 +2082,7 @@ const App = () => {
     return () => {
       bookGuiStateRef.current = null;
       openCtrlRef.current = null;
+      window.removeEventListener("click", handleFirstClick, { capture: true });
       window.removeEventListener("keydown", handleKeyDown);
       gui.destroy();
     };
