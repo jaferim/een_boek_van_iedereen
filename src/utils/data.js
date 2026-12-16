@@ -190,7 +190,7 @@ export const storyData = [
         color: "var(--color-blue)",
         slotText: "viel de man uit de lucht.",
         label: "vallende maan",
-        text: "Op een dag,",
+        text: "Op een dag",
       },
       {
         icon: Snowflake,
@@ -198,7 +198,7 @@ export const storyData = [
         color: "var(--color-blue)",
         slotText: "werd alles ijskoud.",
         label: "koud",
-        text: "Op een dag,",
+        text: "Op een dag",
       },
       {
         icon: RainingCandy,
@@ -206,7 +206,7 @@ export const storyData = [
         color: "var(--color-green)",
         slotText: "begin het snoep te regenen.",
         label: "snoepregen",
-        text: "Op een dag,",
+        text: "Op een dag",
       },
       {
         icon: UnknownRoad,
@@ -214,7 +214,7 @@ export const storyData = [
         color: "var(--color-green)",
         slotText: "was de weg naar huis verdwenen.",
         label: "vergeten weg",
-        text: "Op een dag,",
+        text: "Op een dag",
       },
       {
         icon: LettersGone,
@@ -222,7 +222,7 @@ export const storyData = [
         color: "var(--color-red)",
         slotText: "verdwenen alle letters uit de boeken.",
         label: "letters weg",
-        text: "Op een dag,",
+        text: "Op een dag",
       },
       {
         icon: Music,
@@ -230,7 +230,7 @@ export const storyData = [
         color: "var(--color-red)",
         slotText: "begon iedereen te zingen en kon niemand stoppen.",
         label: "muziek",
-        text: "Op een dag,",
+        text: "Op een dag",
       },
     ],
   },
@@ -245,7 +245,7 @@ export const storyData = [
         color: "var(--color-red)",
         slotText: "een vliegende fiets",
         label: "een vliegende fiets",
-        text: "Gelukkig, was er",
+        text: "Gelukkig was er",
       },
       {
         icon: Lantern,
@@ -253,7 +253,7 @@ export const storyData = [
         color: "var(--color-red)",
         slotText: "een lantaarn",
         label: "een lantaarn",
-        text: "Gelukkig, was er",
+        text: "Gelukkig was er",
       },
       {
         icon: SpellBook,
@@ -261,7 +261,7 @@ export const storyData = [
         color: "var(--color-blue)",
         slotText: "een toverboek",
         label: "een toverboek",
-        text: "Gelukkig, was er",
+        text: "Gelukkig was er",
       },
       {
         icon: Umbrella,
@@ -269,7 +269,7 @@ export const storyData = [
         color: "var(--color-blue)",
         slotText: "een paraplu",
         label: "een paraplu",
-        text: "Gelukkig, was er",
+        text: "Gelukkig was er",
       },
       {
         icon: Key,
@@ -277,7 +277,7 @@ export const storyData = [
         color: "var(--color-green)",
         slotText: "een sleutel",
         label: "een sleutel",
-        text: "Gelukkig, was er",
+        text: "Gelukkig was er",
       },
       {
         icon: Map,
@@ -285,7 +285,7 @@ export const storyData = [
         color: "var(--color-green)",
         slotText: "een kaart",
         label: "een kaart",
-        text: "Gelukkig, was er",
+        text: "Gelukkig was er",
       },
     ],
   },
@@ -300,7 +300,7 @@ export const storyData = [
         color: "var(--color-blue)",
         slotText: "en werd het feest tot diep in de nacht.",
         label: "Feesten",
-        text: "En toen kwam jij,",
+        text: "En toen kwam jij",
       },
       {
         icon: Sleep,
@@ -308,7 +308,7 @@ export const storyData = [
         color: "var(--color-blue)",
         slotText: "en sliep iedereen als een roos.",
         label: "Slapen",
-        text: "En toen kwam jij,",
+        text: "En toen kwam jij",
       },
       {
         icon: Home,
@@ -316,7 +316,7 @@ export const storyData = [
         color: "var(--color-green)",
         slotText: "en kwam iedereen veilig thuis.",
         label: "Thuis",
-        text: "En toen kwam jij,",
+        text: "En toen kwam jij",
       },
       {
         icon: QuestionMarks,
@@ -324,7 +324,7 @@ export const storyData = [
         color: "var(--color-green)",
         slotText: "maar dat is een ander verhaal…",
         label: "???",
-        text: "En toen kwam jij,",
+        text: "En toen kwam jij",
       },
       {
         icon: Hearts,
@@ -332,7 +332,7 @@ export const storyData = [
         color: "var(--color-red)",
         slotText: "en vond iedereen een nieuwe vriend.",
         label: "Harten",
-        text: "En toen kwam jij,",
+        text: "En toen kwam jij",
       },
       {
         icon: Pen,
@@ -340,7 +340,7 @@ export const storyData = [
         color: "var(--color-red)",
         slotText: "en schreef iedereen er een boek over.",
         label: "Schrijven",
-        text: "En toen kwam jij,",
+        text: "En toen kwam jij",
       },
     ],
   },

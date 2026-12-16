@@ -2,6 +2,11 @@ import { memo, useId, useMemo, useRef } from "react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import LineDivider from "./svgs/misc/LineDivider";
+import {
+  ColumnCircleIcon,
+  ColumnSquareIcon,
+  ColumnTriangleIcon,
+} from "./svgs/misc/VoteColumnShapes";
 import storyData, { badgeShapes } from "../utils/data";
 import useStoryStore from "../store/useStoryStore";
 
@@ -35,9 +40,50 @@ const SHAPE_PROGRESS_TOP_CLASS = {
   hexagon: "vote-progress-top-hexagon",
 };
 
+const SLOT_WORD_SVG_SCALE = 0.3;
+
+const SLOT_WORD_SVG_BY_TYPE = {
+  who: {
+    src: "/svg/eens.svg",
+    alt: "Er was eens",
+    width: 1130,
+    height: 152,
+  },
+  where: {
+    src: "/svg/dots.svg",
+    alt: "...",
+    width: 120,
+    height: 29,
+    topPx: 124,
+  },
+  what: {
+    src: "/svg/op_een_dag.svg",
+    alt: "Op een dag,",
+    width: 1130,
+    height: 199,
+  },
+  with: {
+    src: "/svg/gelukkig.svg",
+    alt: "Gelukkig, was er",
+    width: 1486,
+    height: 195,
+  },
+  ending: {
+    src: "/svg/kwam_jij.svg",
+    alt: "En toen kwam jij,",
+    width: 1503,
+    height: 200,
+  },
+};
+
 // The top ~26% of each 1136px column is occupied by the badge icon + ribbon V-notch,
 // so 0..100% vote share maps linearly onto 26..100% total element height.
 const MIN_VISIBLE_BAR_PERCENT = 26;
+const BOOK_SPREAD_WIDTH_PX = 790;
+const BOOK_SPREAD_HEIGHT_PX = 1118;
+// Mirrors top/bottom margins for the overlay word and column shape symbols.
+const COLUMN_SYMBOL_TOP_STYLE = { top: "102px" };
+const COLUMN_SYMBOL_BOTTOM_STYLE = { bottom: "102px" };
 
 const VOTE_COLUMNS = [
   {
@@ -46,7 +92,8 @@ const VOTE_COLUMNS = [
     bgClass: "bg-red",
     textClass: "text-red",
     borderClass: "border-red",
-
+    symbolColor: "var(--color-red)",
+    SymbolIcon: ColumnSquareIcon,
     label: "Vote Red",
   },
   {
@@ -55,6 +102,8 @@ const VOTE_COLUMNS = [
     bgClass: "bg-blue",
     textClass: "text-blue",
     borderClass: "border-blue",
+    symbolColor: "var(--color-blue)",
+    SymbolIcon: ColumnTriangleIcon,
     label: "Vote Blue",
   },
   {
@@ -63,15 +112,15 @@ const VOTE_COLUMNS = [
     bgClass: "bg-green",
     textClass: "text-green",
     borderClass: "border-green",
+    symbolColor: "var(--color-green)",
+    SymbolIcon: ColumnCircleIcon,
     label: "Vote Green",
   },
 ];
 
-const VOTE_COLOR_BG_CLASS = {
-  red: "bg-red",
-  blue: "bg-blue",
-  green: "bg-green",
-};
+const VOTE_COLUMN_BY_KEY = Object.fromEntries(
+  VOTE_COLUMNS.map((col) => [col.key, col]),
+);
 
 const VoteChoiceFeedback = ({
   feedback,
@@ -81,11 +130,16 @@ const VoteChoiceFeedback = ({
 }) => {
   const containerRef = useRef(null);
   const bgRef = useRef(null);
+  const labelRef = useRef(null);
   const iconRef = useRef(null);
+  const symbolRef = useRef(null);
   const hoverRef = useRef(null);
-  const option = storyData[feedback.rowIndex]?.options?.[feedback.optionIndex];
+  const row = storyData[feedback.rowIndex];
+  const option = row?.options?.[feedback.optionIndex];
   const ChosenIcon = option?.progressIcon;
-  const bgClass = VOTE_COLOR_BG_CLASS[feedback.colorKey] ?? "bg-red";
+  const slotWordSvg = SLOT_WORD_SVG_BY_TYPE[row?.type] ?? null;
+  const { bgClass, SymbolIcon } =
+    VOTE_COLUMN_BY_KEY[feedback.colorKey] ?? VOTE_COLUMNS[0];
 
   useGSAP(
     () => {
@@ -147,23 +201,20 @@ const VoteChoiceFeedback = ({
         0.35,
       );
 
-      tl.fromTo(
-        iconRef.current,
-        {
-          y: 950,
-          scale: 0.25,
-          rotation: -18,
-          transformOrigin: "center center",
-        },
-        {
-          y: 0,
-          scale: 1,
-          rotation: 0,
-          duration: 0.85,
-          ease: "power3.out",
-        },
-        0.35,
-      );
+      const overlayItems = [
+        { el: iconRef.current, y: 950, rotation: -18, at: 0.35 },
+        { el: labelRef.current, y: -220, rotation: -12, at: 0.38 },
+        { el: symbolRef.current, y: 240, rotation: -18, at: 0.4 },
+      ].filter((item) => Boolean(item.el));
+
+      for (const { el, y, rotation, at } of overlayItems) {
+        tl.fromTo(
+          el,
+          { y, scale: 0.25, rotation, transformOrigin: "center center" },
+          { y: 0, scale: 1, rotation: 0, duration: 0.85, ease: "power3.out" },
+          at,
+        );
+      }
 
       if (feedback.isLastRound) {
         return;
@@ -171,14 +222,17 @@ const VoteChoiceFeedback = ({
 
       tl.call(() => onPrepareRight(feedback.id), null, "+=3.6");
 
-      tl.to(iconRef.current, {
-        y: 0,
-        scale: 0,
-        opacity: 0,
-        rotation: 18,
-        duration: 1,
-        ease: "power4.in",
-      });
+      tl.to(
+        overlayItems.map((item) => item.el),
+        {
+          y: 0,
+          scale: 0,
+          opacity: 0,
+          rotation: 18,
+          duration: 1,
+          ease: "power4.in",
+        },
+      );
 
       tl.set(bgRef.current, { clipPath: "circle(80% at 50% 50%)" }, "<0.05");
 
@@ -215,11 +269,45 @@ const VoteChoiceFeedback = ({
         className={`absolute inset-0 ${bgClass}`}
         style={{ clipPath: "circle(0% at 50% 100%)" }}
       />
+      {slotWordSvg && (
+        <div
+          className="absolute inset-x-0 flex justify-center"
+          style={
+            slotWordSvg.topPx != null
+              ? { top: `${slotWordSvg.topPx}px` }
+              : COLUMN_SYMBOL_TOP_STYLE
+          }
+        >
+          <img
+            ref={labelRef}
+            src={slotWordSvg.src}
+            alt={slotWordSvg.alt}
+            width={slotWordSvg.width}
+            height={slotWordSvg.height}
+            draggable={false}
+            style={{
+              width: `${Math.round(slotWordSvg.width * SLOT_WORD_SVG_SCALE)}px`,
+            }}
+            className="h-auto max-w-[88%] object-contain block select-none"
+          />
+        </div>
+      )}
       <div className="absolute inset-0 flex items-center justify-center">
         <div ref={iconRef} className="w-[540px]">
           <div ref={hoverRef} className="w-full">
             {ChosenIcon && <ChosenIcon />}
           </div>
+        </div>
+      </div>
+      <div
+        className="absolute inset-x-0 flex justify-center"
+        style={COLUMN_SYMBOL_BOTTOM_STYLE}
+      >
+        <div ref={symbolRef} className="w-12">
+          <SymbolIcon
+            className="w-full h-auto block"
+            strokeColor="var(--color-bg)"
+          />
         </div>
       </div>
     </div>
@@ -309,7 +397,16 @@ const RightBookSpread = memo(({ sharedStyle, isFadingOut }) => {
     >
       {hasRightRow &&
         VOTE_COLUMNS.map(
-          ({ key, strokeClass, bgClass, textClass, borderClass, label }) => {
+          ({
+            key,
+            strokeClass,
+            bgClass,
+            textClass,
+            borderClass,
+            symbolColor,
+            SymbolIcon,
+            label,
+          }) => {
             const voteShare = Math.min(100, Math.max(0, votes[key] ?? 0));
             const heightPercent =
               MIN_VISIBLE_BAR_PERCENT +
@@ -341,10 +438,34 @@ const RightBookSpread = memo(({ sharedStyle, isFadingOut }) => {
                 </div>
                 <div className="vote-progress-track">
                   <div
+                    className="absolute inset-x-0 flex justify-center pointer-events-none"
+                    style={COLUMN_SYMBOL_BOTTOM_STYLE}
+                  >
+                    <SymbolIcon
+                      className="w-12 h-auto block"
+                      strokeColor={symbolColor}
+                    />
+                  </div>
+                  <div
                     className={`vote-progress ${progressShapeClass}`}
                     style={{ height: `${heightPercent}%` }}
                   >
-                    <div className={`vote-progress-body ${bgClass}`} />
+                    <div className={`vote-progress-body ${bgClass}`}>
+                      <div
+                        className="absolute top-0 inset-x-0 pointer-events-none"
+                        style={{ height: `${BOOK_SPREAD_HEIGHT_PX}px` }}
+                      >
+                        <div
+                          className="absolute inset-x-0 flex justify-center"
+                          style={COLUMN_SYMBOL_BOTTOM_STYLE}
+                        >
+                          <SymbolIcon
+                            className="w-12 h-auto block"
+                            strokeColor="var(--color-bg)"
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -367,8 +488,8 @@ const RightBookSpread = memo(({ sharedStyle, isFadingOut }) => {
 export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
   const sharedStyle = useMemo(
     () => ({
-      width: "790px",
-      height: "1118px",
+      width: `${BOOK_SPREAD_WIDTH_PX}px`,
+      height: `${BOOK_SPREAD_HEIGHT_PX}px`,
       opacity,
       pointerEvents: "none",
     }),
@@ -414,9 +535,13 @@ const OPTION_COLOR_KEY_BY_VAR = {
 };
 
 if (typeof Image !== "undefined") {
-  for (const key of ["red", "blue", "green"]) {
+  const preloadUrls = [
+    ...["red", "blue", "green"].map((key) => `/svg/slot-border-${key}.svg`),
+    ...Object.values(SLOT_WORD_SVG_BY_TYPE).map((item) => item.src),
+  ];
+  for (const src of preloadUrls) {
     const img = new Image();
-    img.src = `/svg/slot-border-${key}.svg`;
+    img.src = src;
   }
 }
 
