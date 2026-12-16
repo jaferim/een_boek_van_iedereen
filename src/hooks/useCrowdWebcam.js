@@ -15,7 +15,8 @@ import {
 const STORAGE_KEY = "ebvi-crowd-vision-v1";
 const ZONES_STORAGE_KEY = "ebvi-voting-zones-v1";
 const REFERENCE_STORAGE_KEY = "ebvi-crowd-reference-v1";
-const CONFIG_VERSION = 6;
+const DEFAULT_VISION_PRESET = "floor";
+const CONFIG_VERSION = 7;
 const SAMPLE_INTERVAL_MS = 75; // ~13.3 fps CPU sampling (lightweight alongside 60 fps WebGL)
 const SETTLE_DELAY_MS = 350; // Wait for trackpad/laptop lid bounce to settle after clicking Capture
 const ZERO_OCCUPANCY = { red: 0, green: 0, blue: 0 };
@@ -185,31 +186,40 @@ const buildDefaultPresetConfigs = () => ({
   floor: { ...VISION_PRESETS.floor },
 });
 
+const buildDefaultSettings = () => {
+  const presetConfigs = buildDefaultPresetConfigs();
+  return {
+    configVersion: CONFIG_VERSION,
+    zones: loadSavedZones(),
+    preset: DEFAULT_VISION_PRESET,
+    config: { ...presetConfigs[DEFAULT_VISION_PRESET] },
+    presetConfigs,
+    flipH: false,
+    flipV: false,
+    deviceId: "",
+    trackingEnabled: false,
+  };
+};
+
 const loadSavedSettings = () => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const presetConfigs = buildDefaultPresetConfigs();
-      return {
-        configVersion: CONFIG_VERSION,
-        zones: loadSavedZones(),
-        preset: "desk",
-        config: { ...presetConfigs.desk },
-        presetConfigs,
-        flipH: false,
-        flipV: false,
-        deviceId: "",
-        trackingEnabled: false,
-      };
+      return buildDefaultSettings();
     }
     const parsed = JSON.parse(raw);
-    const presetKey = parsed.preset === "floor" ? "floor" : "desk";
+    const hasCurrentVersion = parsed.configVersion === CONFIG_VERSION;
+    const presetKey = hasCurrentVersion
+      ? parsed.preset === "desk"
+        ? "desk"
+        : DEFAULT_VISION_PRESET
+      : DEFAULT_VISION_PRESET;
     const presetConfigs = {
       desk: sanitizeConfig(parsed.presetConfigs?.desk, VISION_PRESETS.desk),
       floor: sanitizeConfig(parsed.presetConfigs?.floor, VISION_PRESETS.floor),
     };
     const activeConfig = sanitizeConfig(
-      parsed.config,
+      hasCurrentVersion ? parsed.config : presetConfigs[presetKey],
       presetConfigs[presetKey],
     );
     presetConfigs[presetKey] = activeConfig;
@@ -225,18 +235,7 @@ const loadSavedSettings = () => {
       trackingEnabled: Boolean(parsed.trackingEnabled),
     };
   } catch {
-    const presetConfigs = buildDefaultPresetConfigs();
-    return {
-      configVersion: CONFIG_VERSION,
-      zones: loadSavedZones(),
-      preset: "desk",
-      config: { ...presetConfigs.desk },
-      presetConfigs,
-      flipH: false,
-      flipV: false,
-      deviceId: "",
-      trackingEnabled: false,
-    };
+    return buildDefaultSettings();
   }
 };
 
@@ -691,7 +690,8 @@ export const useCrowdWebcam = ({
 
   const resetPresetConfig = useCallback(() => {
     setSettings((prev) => {
-      const defaults = VISION_PRESETS[prev.preset] ?? VISION_PRESETS.desk;
+      const defaults =
+        VISION_PRESETS[prev.preset] ?? VISION_PRESETS[DEFAULT_VISION_PRESET];
       return {
         ...prev,
         config: { ...defaults },

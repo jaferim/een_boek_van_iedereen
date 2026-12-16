@@ -1776,6 +1776,7 @@ const App = () => {
 
   useEffect(() => {
     const gui = new GUI({ title: "Book Controls" });
+    gui.hide();
     const state = {
       openness: 0,
       coverColor: COVER_COLOR,
@@ -2081,6 +2082,8 @@ const App = () => {
       }
       if (event.key === "c" || event.key === "C") {
         crowdActionsRef.current.openCalibration();
+      } else if (event.key === "h" || event.key === "H") {
+        gui.show(gui._hidden);
       }
     };
     window.addEventListener("keydown", handleKeyDown);

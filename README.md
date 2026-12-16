@@ -56,6 +56,7 @@ Open the local URL printed in your terminal (typically `http://localhost:5173`).
 
 - **`C`** — Toggle the full-screen **Crowd Camera Calibration** overlay
 - **`F`** — Toggle browser **Fullscreen** mode
+- **`H`** — Toggle the **Book Controls** panel (hidden by default)
 
 The app includes two control panels: the **Book Controls** drawer in the top-right corner for tuning the 3D scene and testing story flow, and the **Crowd Camera Calibration** overlay for setting up webcam voting.
 
