@@ -82,9 +82,7 @@ export const PageHtmlOverlay = ({
     const heightHalf = height * 0.5;
     const invScale = CSS_WORLD_SCALE / pxPerUnit;
 
-    viewport.style.perspective = camera.isOrthographicCamera
-      ? ""
-      : `${fov}px`;
+    viewport.style.perspective = camera.isOrthographicCamera ? "" : `${fov}px`;
 
     const camTransform = camera.isOrthographicCamera
       ? `scale(${fov})translate(${eps(-(camera.right + camera.left) * 0.5)}px,${eps((camera.top + camera.bottom) * 0.5)}px)`

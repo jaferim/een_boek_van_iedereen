@@ -7,7 +7,7 @@ import {
   stopClockSound,
 } from "../utils/soundEffects";
 
-const COUNTDOWN_SECONDS = 10;
+const COUNTDOWN_SECONDS = 12;
 const INITIAL_IDLE_VOTE_PERCENT = 8.5;
 const VOTE_KEYS = ["red", "green", "blue"];
 

@@ -492,6 +492,9 @@ export const BookSpreadHtml = ({ side, opacity = 1, isFadingOut = false }) => {
       height: `${BOOK_SPREAD_HEIGHT_PX}px`,
       opacity,
       pointerEvents: "none",
+      // Pure white acts as the multiplicative identity under mix-blend-multiply,
+      // letting lit paper color & grain show through bg-bg / fill-bg cutouts identically.
+      "--color-bg": "#ffffff",
     }),
     [opacity],
   );
