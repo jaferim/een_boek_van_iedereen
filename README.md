@@ -10,7 +10,7 @@ _Een Boek Van Iedereen_ is the digital opening act of a collaborative storytelli
 
 When a session begins, the camera frames a floating cloud island beneath a custom procedural sky while the **Een Boek Voor Iedereen.** title animates in at the bottom-left corner. After the opening hold, the camera swoops down to the tabletop while the furniture and closed storybook pop into place and the book opens to reveal the story engine.
 
-Visitors vote together through **five consecutive rounds** (`who`, `where`, `what`, `with`, and `ending`) by stepping onto three colored and shape-marked floor zones (**Red Square**, **Blue Triangle**, and **Green Circle**) tracked in real time by an overhead webcam. Once all five rounds are completed, the winning character triggers a matching animated ending across the open pages, followed by an interactive booklet and etched CTA reveal on the tabletop before the entire 3D scene smoothly rewinds and drops the book back onto the table for the next group.
+Visitors vote together through **five consecutive rounds** (`who`, `where`, `what happened`, `with what`, and `ending`) by stepping onto three colored and shape-marked floor zones (**Red Square**, **Blue Triangle**, and **Green Circle**) tracked in real time by an overhead webcam. Once all five rounds are completed, the winning character triggers a matching animated ending across the open pages, followed by an interactive booklet and etched CTA reveal on the tabletop before the entire 3D scene smoothly rewinds and drops the book back onto the table for the next group.
 
 ---
 
