@@ -19,6 +19,7 @@ import { BookSpreadHtml } from "./Components/BookSpreadHtml";
 import { ThrownBooklet } from "./Components/Booklet";
 import { CalibrationOverlay } from "./Components/CalibrationOverlay";
 import { CameraPreviewHud } from "./Components/CameraPreviewHud";
+import { PageHtmlOverlay } from "./Components/PageHtmlOverlay";
 import { SceneSky } from "./Components/SceneSky";
 import { TableCtaEtching } from "./Components/TableCtaEtching";
 import { ToonClouds } from "./Components/ToonClouds";
@@ -60,6 +61,7 @@ import {
   PAGE_BONE2_POS,
   PAGE_DEPTH,
   PAGE_HEIGHT,
+  PAGE_HTML_PX_PER_UNIT,
   PAGE_WIDTH,
   PAPER_SHEET_COLOR,
   PAPER_TEXTURE_PATHS,
@@ -79,6 +81,7 @@ import {
   noopRaycast,
   precompileSceneShaders,
   refreshShadowMap,
+  subscribeViewportResize,
   syncRendererShadows,
   updateRugWidth,
   updateSceneOutlines,
@@ -156,20 +159,17 @@ const Page = memo(
         )}
 
         {faceSide && children && (
-          <Html
-            transform
-            wrapperClass="mix-blend-multiply"
-            distanceFactor={0.5}
-            pointerEvents="none"
+          <PageHtmlOverlay
+            pxPerUnit={PAGE_HTML_PX_PER_UNIT}
             position={[
               PAGE_WIDTH / 2,
               0,
               faceSide === "front" ? depth / 2 + 0.003 : -(depth / 2 + 0.003),
             ]}
-            rotation-y={faceSide === "back" ? Math.PI : 0}
+            rotationY={faceSide === "back" ? Math.PI : 0}
           >
             {children}
-          </Html>
+          </PageHtmlOverlay>
         )}
       </group>
     );
@@ -1244,7 +1244,13 @@ const SceneController = ({
 
     canvas.addEventListener("webglcontextlost", handleContextLost);
     canvas.addEventListener("webglcontextrestored", handleContextRestored);
+    const unsubscribeViewportResize = subscribeViewportResize(
+      canvas,
+      invalidate,
+    );
+
     return () => {
+      unsubscribeViewportResize();
       canvas.removeEventListener("webglcontextlost", handleContextLost);
       canvas.removeEventListener("webglcontextrestored", handleContextRestored);
     };

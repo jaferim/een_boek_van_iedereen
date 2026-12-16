@@ -362,3 +362,36 @@ export const applyLightNeutralMap = (material) => {
   };
   return material;
 };
+
+/**
+ * Invokes `onResize` immediately and on the next animation frame whenever the observed
+ * canvas resizes, the window resizes, or browser fullscreen state changes.
+ */
+export const subscribeViewportResize = (element, onResize) => {
+  if (!element || typeof onResize !== "function") return () => {};
+
+  let rafId = 0;
+  const trigger = () => {
+    onResize();
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      onResize();
+    });
+  };
+
+  const resizeObserver =
+    typeof ResizeObserver !== "undefined" ? new ResizeObserver(trigger) : null;
+  resizeObserver?.observe(element);
+  window.addEventListener("resize", trigger, { passive: true });
+  document.addEventListener("fullscreenchange", trigger);
+  document.addEventListener("webkitfullscreenchange", trigger);
+
+  return () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    resizeObserver?.disconnect();
+    window.removeEventListener("resize", trigger);
+    document.removeEventListener("fullscreenchange", trigger);
+    document.removeEventListener("webkitfullscreenchange", trigger);
+  };
+};

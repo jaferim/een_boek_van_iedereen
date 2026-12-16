@@ -90,7 +90,7 @@ body {
 }
 
 @utility left-page-container {
-  @apply py-7 px-10 flex flex-col justify-between;
+  @apply py-7 px-10 flex flex-col justify-between overflow-hidden;
 }
 
 @utility book-annotation {
